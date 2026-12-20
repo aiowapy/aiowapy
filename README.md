@@ -8,8 +8,9 @@
 [![Contributions welcome](https://img.shields.io/badge/contributions-welcome-brightgreen)](CONTRIBUTING.md)
 [![Good first issues](https://img.shields.io/github/issues/aiowapy/aiowapy/good%20first%20issue?label=good%20first%20issues&color=7057ff)](https://github.com/aiowapy/aiowapy/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22)
 
-An asynchronous WhatsApp Multi-Device client for Python: a native implementation of the
-protocol (Noise + Signal + WABinary), no official Cloud API involved.
+**aiowapy** is an asynchronous Python framework for building WhatsApp clients, bots,
+and automation tools. It implements the WhatsApp Web Multi-Device protocol
+(Noise, Signal, and WABinary) natively in Python without using the official Cloud API.
 
 > ⚠️ **Unofficial client.** Using it violates WhatsApp's Terms of Service and the number
 > may be banned. Use a test number and proceed at your own risk.
