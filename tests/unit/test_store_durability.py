@@ -42,6 +42,31 @@ async def test_failed_transaction_rolls_back_all_statements(tmp_path: Path) -> N
         await store.close()
 
 
+async def test_cancelled_transaction_rolls_back_all_statements(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "bot.session")
+    await store.open()
+    entered = asyncio.Event()
+
+    async def write_then_wait() -> None:
+        async with store._tx(write=True) as conn:
+            await conn.execute("INSERT INTO meta (key, value) VALUES ('probe', '1')")
+            entered.set()
+            await asyncio.Event().wait()
+
+    task = asyncio.create_task(write_then_wait())
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert await store.get_meta("probe") is None
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await store.close()
+
+
 async def test_concurrent_writes_do_not_fail_or_lose_data(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "bot.session")
     await store.open()
@@ -92,6 +117,40 @@ async def test_close_is_idempotent(tmp_path: Path) -> None:
     await store.open()
     await store.close()
     await store.close()
+
+
+async def test_upsert_peer_none_does_not_erase_filled_fields(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "bot.session")
+    await store.open()
+    peer_jid = "491234567890@s.whatsapp.net"
+    try:
+        await store.upsert_peer(
+            peer_jid,
+            "user",
+            phone="491234567890",
+            push_name="Alice",
+            contact_name="Mom",
+            subject="Team",
+        )
+        await store.upsert_peer(peer_jid, "user")
+        row = await store.get_peer(peer_jid)
+        assert row is not None
+        assert row["kind"] == "user"
+        assert row["phone"] == "491234567890"
+        assert row["push_name"] == "Alice"
+        assert row["contact_name"] == "Mom"
+        assert row["subject"] == "Team"
+
+        await store.upsert_peer(peer_jid, "user", subject="Updated")
+        row = await store.get_peer(peer_jid)
+        assert row is not None
+        assert row["phone"] == "491234567890"
+        assert row["push_name"] == "Alice"
+        assert row["contact_name"] == "Mom"
+        assert row["subject"] == "Updated"
+        assert await store.get_peer("491000000000@s.whatsapp.net") is None
+    finally:
+        await store.close()
 
 
 async def test_delete_sessions_for_user_includes_primary_device(tmp_path: Path) -> None:
