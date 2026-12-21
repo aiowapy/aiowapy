@@ -25,6 +25,12 @@ _PRAGMAS = (
     "PRAGMA foreign_keys=ON",
 )
 
+# True when a revocation marker exists for the row named by the :chat_jid/:message_id parameters.
+_REVOKED_EXISTS = (
+    "EXISTS (SELECT 1 FROM deleted_messages "
+    "WHERE chat_jid = :chat_jid AND message_id = :message_id)"
+)
+
 _CHAT_SELECT = (
     "SELECT p.*, MAX(m.timestamp) AS last_message_at, COUNT(m.message_id) AS total "
     "FROM peers p LEFT JOIN messages m ON m.chat_jid = p.jid "
@@ -435,18 +441,35 @@ class SessionStore:
         media_json: str | None = None,
         outgoing: bool = False,
     ) -> None:
+        # The revocation marker is checked in the write statement itself, so the check and
+        # the write are one atomic step. A revoked message stores NULL text and media even
+        # when the row already holds content from before the revocation.
+        revoked = _REVOKED_EXISTS
         async with self._tx(write=True) as conn:
             await conn.execute(
                 "INSERT INTO messages "
                 "(chat_jid, message_id, sender_jid, timestamp, text, media_json, outgoing) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "VALUES (:chat_jid, :message_id, :sender_jid, :timestamp, "
+                f"CASE WHEN {revoked} THEN NULL ELSE :text END, "
+                f"CASE WHEN {revoked} THEN NULL ELSE :media_json END, "
+                ":outgoing) "
                 "ON CONFLICT(chat_jid, message_id) DO UPDATE SET "
                 "sender_jid = COALESCE(excluded.sender_jid, messages.sender_jid), "
                 "timestamp = COALESCE(excluded.timestamp, messages.timestamp), "
-                "text = COALESCE(excluded.text, messages.text), "
-                "media_json = COALESCE(excluded.media_json, messages.media_json), "
+                f"text = CASE WHEN {revoked} THEN NULL "
+                "ELSE COALESCE(excluded.text, messages.text) END, "
+                f"media_json = CASE WHEN {revoked} THEN NULL "
+                "ELSE COALESCE(excluded.media_json, messages.media_json) END, "
                 "outgoing = excluded.outgoing",
-                (chat_jid, message_id, sender_jid, timestamp, text, media_json, int(outgoing)),
+                {
+                    "chat_jid": chat_jid,
+                    "message_id": message_id,
+                    "sender_jid": sender_jid,
+                    "timestamp": timestamp,
+                    "text": text,
+                    "media_json": media_json,
+                    "outgoing": int(outgoing),
+                },
             )
 
     async def get_message(self, chat_jid: str, message_id: str) -> dict[str, Any] | None:
@@ -510,8 +533,11 @@ class SessionStore:
     async def update_message_text(self, chat_jid: str, message_id: str, text: str) -> None:
         async with self._tx(write=True) as conn:
             await conn.execute(
-                "UPDATE messages SET text = ? WHERE chat_jid = ? AND message_id = ?",
-                (text, chat_jid, message_id),
+                "UPDATE messages SET text = :text "
+                "WHERE chat_jid = :chat_jid AND message_id = :message_id "
+                "AND NOT EXISTS (SELECT 1 FROM deleted_messages "
+                "WHERE chat_jid = :chat_jid AND message_id = :message_id)",
+                {"text": text, "chat_jid": chat_jid, "message_id": message_id},
             )
 
     async def mark_message_deleted(self, chat_jid: str, message_id: str) -> None:
