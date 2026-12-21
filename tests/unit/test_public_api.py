@@ -29,3 +29,17 @@ def test_event_exports_are_the_events_module_objects() -> None:
 def test_all_exports_resolve_to_package_attributes() -> None:
     for name in aiowapy.__all__:
         assert getattr(aiowapy, name) is not None
+
+
+def test_filter_exports_are_the_filters_module_objects() -> None:
+    import aiowapy.filters
+    import aiowapy.filters.base
+    import aiowapy.filters.text
+    import aiowapy.router
+
+    assert aiowapy.F is aiowapy.router.F
+    assert aiowapy.router.F is aiowapy.filters.F
+    assert aiowapy.router.Filter is aiowapy.filters.Filter
+    assert aiowapy.filters.Filter is aiowapy.filters.base.Filter
+    assert aiowapy.router.TextFilter is aiowapy.filters.TextFilter
+    assert aiowapy.filters.TextFilter is aiowapy.filters.text.TextFilter

@@ -552,3 +552,35 @@ async def test_router_registration_changes_apply_on_next_dispatch() -> None:
 
     assert await router.dispatch(message("two")) == 2
     assert calls == ["first:one", "second:one", "first:two", "replacement:two"]
+
+
+def test_filter_classes_keep_identity_after_split() -> None:
+    from aiowapy.filters import F as FiltersF
+    from aiowapy.filters.base import Filter as BaseFilter
+    from aiowapy.filters.media import _MediaFilter as MediaFilter
+    from aiowapy.filters.text import TextFilter as FiltersTextFilter
+    from aiowapy.router import Filter, TextFilter
+
+    assert FiltersF is F
+    assert Filter is BaseFilter
+    assert TextFilter is FiltersTextFilter
+    assert type(F.text) is FiltersTextFilter
+    assert type(F.photo) is MediaFilter
+    assert isinstance(F.media("image"), MediaFilter)
+    assert isinstance(F.custom(lambda event: True), BaseFilter)
+    assert type(F.text).__module__ == "aiowapy.filters.text"
+    assert type(F.photo).__module__ == "aiowapy.filters.media"
+    assert type(F.group).__module__ == "aiowapy.filters.base"
+
+
+async def test_filters_behave_after_split() -> None:
+    router = Router()
+    seen: list[str] = []
+
+    @router.message(F.custom(lambda event: event.message_id == "M1") & F.text.matches("ping"))
+    async def handler(event: MessageEvent) -> None:
+        seen.append(event.text or "")
+
+    assert await router.dispatch(message("ping now")) == 1
+    assert await router.dispatch(message("pong now")) == 0
+    assert seen == ["ping now"]
