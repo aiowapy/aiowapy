@@ -2,10 +2,19 @@ from __future__ import annotations
 
 import inspect
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from aiowapy.events import AnyEvent, MessageEvent
+from aiowapy.models import (
+    MEDIA_AUDIO,
+    MEDIA_DOCUMENT,
+    MEDIA_IMAGE,
+    MEDIA_PTT,
+    MEDIA_STICKER,
+    MEDIA_VIDEO,
+)
 
 logger = logging.getLogger("aiowapy")
 
@@ -92,6 +101,13 @@ class TextFilter(Filter):
     def equals(self, expected: str) -> Filter:
         return _All(self, _Predicate(lambda event: getattr(event, "text", None) == expected))
 
+    def matches(self, pattern: str | re.Pattern[str]) -> Filter:
+        compiled = re.compile(pattern)
+        return _All(
+            self,
+            _Predicate(lambda event: compiled.search(getattr(event, "text", "") or "") is not None),
+        )
+
 
 class _MediaFilter(Filter):
     def __init__(self, media_type: str | None) -> None:
@@ -129,9 +145,19 @@ class F:
     only `F.group`. `F.private` matches `@s.whatsapp.net` and `@lid` chats directly
     rather than negating `F.group`, so unknown domains, broadcasts/status updates,
     and non-message events match neither.
+
+    Media shortcuts (`F.photo`, `F.video`, `F.audio`, `F.voice`, `F.document`,
+    `F.sticker`) need no parentheses and match `MessageEvent.media.media_type`,
+    with `F.voice` matching only push-to-talk audio.
     """
 
     text = TextFilter()
+    photo = _MediaFilter(MEDIA_IMAGE)
+    video = _MediaFilter(MEDIA_VIDEO)
+    audio = _MediaFilter(MEDIA_AUDIO)
+    voice = _MediaFilter(MEDIA_PTT)
+    document = _MediaFilter(MEDIA_DOCUMENT)
+    sticker = _MediaFilter(MEDIA_STICKER)
     incoming = _Field("from_me", False)
     outgoing = _Field("from_me", True)
     group = _ChatDomainFilter("@g.us")

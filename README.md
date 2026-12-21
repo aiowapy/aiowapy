@@ -113,9 +113,14 @@ async def handle(event: MessageEvent) -> None:
     await client.mark_read(event)
 
 
-@client.router.message(F.media("image"))
-async def on_image(event: MessageEvent) -> None:
+@client.router.message(F.photo)
+async def on_photo(event: MessageEvent) -> None:
     data = await client.download_media(event.media)
+
+
+@client.router.message(F.text.matches(r"^/order \d+$"))
+async def on_order(event: MessageEvent) -> None:
+    await client.send_text(event.chat_jid, "received", quote=event.message_id)
 ```
 
 Events: `MessageEvent`, `ReactionEvent`, `EditEvent`, `RevokeEvent`, `HistorySyncEvent`,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 
 import pytest
 
@@ -308,6 +309,105 @@ async def test_failing_handler_does_not_stop_the_rest() -> None:
     assert await router.dispatch(message("hi")) == 2
     assert seen == ["ok"]
     assert len(errors) == 1
+
+
+def media_event(media_type: str) -> MessageEvent:
+    from aiowapy.protocol.media import MediaInfo
+
+    return MessageEvent(
+        chat_jid="1@s.whatsapp.net",
+        sender_jid="1@s.whatsapp.net",
+        message_id="M1",
+        media=MediaInfo(
+            media_type=media_type,
+            mime_type="application/octet-stream",
+            url="https://x",
+            direct_path="/d",
+            media_key=b"k" * 32,
+            file_sha256=b"a" * 32,
+            file_enc_sha256=b"b" * 32,
+            file_length=10,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("filter_name", "expected_media_type"),
+    [
+        ("photo", "image"),
+        ("video", "video"),
+        ("audio", "audio"),
+        ("voice", "ptt"),
+        ("document", "document"),
+        ("sticker", "sticker"),
+    ],
+)
+def test_media_shortcuts(filter_name: str, expected_media_type: str) -> None:
+    filter_ = getattr(F, filter_name)
+    assert filter_(media_event(expected_media_type)) is True
+    for other in ("image", "video", "audio", "ptt", "document", "sticker"):
+        if other != expected_media_type:
+            assert filter_(media_event(other)) is False
+    assert filter_(message("just text")) is False
+    receipt = ReceiptEvent(
+        chat_jid="1@s", sender_jid="1@s", message_ids=("M1",), receipt_type="read"
+    )
+    assert filter_(receipt) is False
+
+
+def test_media_shortcuts_keep_voice_and_audio_distinct() -> None:
+    assert F.audio(media_event("audio")) is True
+    assert F.audio(media_event("ptt")) is False
+    assert F.voice(media_event("ptt")) is True
+    assert F.voice(media_event("audio")) is False
+
+
+def test_media_shortcuts_and_generic_media_compose() -> None:
+    image = media_event("image")
+    assert F.media()(image) is True
+    assert F.media("image")(image) is True
+    assert F.media("video")(image) is False
+    assert (F.photo & F.incoming)(image) is True
+    assert (F.photo & ~F.outgoing)(image) is True
+    assert (F.photo | F.video)(media_event("video")) is True
+    assert (F.photo | F.video)(image) is True
+    assert (F.photo | F.video)(media_event("audio")) is False
+    assert (~F.photo)(image) is False
+    assert (~F.photo)(media_event("video")) is True
+
+
+def test_text_matches_regex() -> None:
+    def event(text: str | None) -> MessageEvent:
+        return MessageEvent(
+            chat_jid="1@s.whatsapp.net",
+            sender_jid="1@s.whatsapp.net",
+            message_id="M1",
+            text=text,
+        )
+
+    assert F.text.matches("ping")(event("xx ping yy")) is True
+    assert F.text.matches("^hello")(event("hello there")) is True
+    assert F.text.matches("^hello")(event("say hello")) is False
+    assert F.text.matches(r"\.pdf$")(event("report.pdf")) is True
+    assert F.text.matches(r"\.pdf$")(event("report.pdf.bak")) is False
+    flags_filter = F.text.matches(re.compile(r"^HELLO", re.IGNORECASE))
+    assert flags_filter(event("hello there")) is True
+    assert flags_filter(event("HELLO")) is True
+    assert flags_filter(event("say hello")) is False
+    assert F.text.matches("ping")(event(None)) is False
+    assert F.text.matches("ping")(event("")) is False
+    assert (F.text.matches("ping") & F.incoming)(event("ping")) is True
+    assert (F.text.matches("ping") & ~F.outgoing)(event("ping")) is True
+    assert (F.text.matches("ping") | F.text.equals("pong"))(event("pong")) is True
+
+
+def test_text_matches_invalid_pattern_fails_at_registration() -> None:
+    router = Router()
+    with pytest.raises(re.error):
+
+        @router.message(F.text.matches("["))
+        async def handler(event: MessageEvent) -> None:
+            del event
 
 
 async def test_media_filter() -> None:
