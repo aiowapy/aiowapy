@@ -968,6 +968,146 @@ async def test_reconnect_after_a_dropped_connection(tmp_path: Path) -> None:
         await client.close()
 
 
+async def test_event_handler_does_not_block_reconnect_or_close(tmp_path: Path) -> None:
+    credentials = generate_credentials()
+    peer_identity = generate_keypair()
+    one_time = generate_keypair()
+    server = FakeServer()
+    path = tmp_path / "bot.session"
+    await seeded_store(path, credentials)
+    store = SessionStore(path)
+    await store.open()
+    await store.add_prekeys([(5, pack_key_pair(one_time.private, one_time.public))])
+    await store.close()
+    attempts: list[int] = []
+
+    def factory() -> FakeServer:
+        attempts.append(1)
+        return server
+
+    client = Client(
+        path,
+        transport_factory=factory,
+        push_name="bot",
+        reconnect_delay=0.05,
+        max_reconnect_delay=0.05,
+    )
+    notifications: list[str] = []
+    connected = asyncio.Event()
+    disconnected_started = asyncio.Event()
+    disconnected_release = asyncio.Event()
+    message_started = asyncio.Event()
+    message_release = asyncio.Event()
+    message_finished = asyncio.Event()
+    deliveries: list[MessageEvent] = []
+
+    @client.router.on(ConnectedEvent)
+    async def on_connected(event: ConnectedEvent) -> None:
+        notifications.append("connected")
+        connected.set()
+
+    @client.router.on(DisconnectedEvent)
+    async def on_disconnected(event: DisconnectedEvent) -> None:
+        notifications.append("disconnected-start")
+        disconnected_started.set()
+        await disconnected_release.wait()
+        notifications.append("disconnected-end")
+
+    @client.router.on(MessageEvent)
+    async def on_message(event: MessageEvent) -> None:
+        deliveries.append(event)
+        message_started.set()
+        await message_release.wait()
+        message_finished.set()
+
+    server.push(Node(tag="success", attrs={"jid": ME}))
+    try:
+        await asyncio.wait_for(client.connect(), timeout=5)
+        await asyncio.wait_for(connected.wait(), timeout=5)
+        connected.clear()
+
+        server.push(
+            incoming_text(
+                credentials,
+                "hello from a peer",
+                peer_identity=peer_identity,
+                one_time=one_time,
+                one_time_id=5,
+            )
+        )
+        await asyncio.wait_for(message_started.wait(), timeout=5)
+        assert len(deliveries) == 1
+        assert not message_finished.is_set()
+
+        server.inbox.put_nowait(None)  # drop the connection
+        await asyncio.wait_for(disconnected_started.wait(), timeout=5)
+        assert len(attempts) == 1
+        assert not client.connected
+        assert len(deliveries) == 1
+
+        server.push(Node(tag="success", attrs={"jid": ME}))
+        disconnected_release.set()
+        await asyncio.wait_for(connected.wait(), timeout=5)
+        assert notifications == [
+            "connected",
+            "disconnected-start",
+            "disconnected-end",
+            "connected",
+        ]
+        assert len(attempts) == 2
+        assert client.connected
+        assert len(deliveries) == 1
+        assert not message_finished.is_set()
+
+        await asyncio.wait_for(client.close(), timeout=5)
+        assert not client.connected
+        assert len(deliveries) == 1
+        assert not message_finished.is_set()
+
+        message_release.set()
+        await asyncio.wait_for(message_finished.wait(), timeout=5)
+        assert len(deliveries) == 1
+    finally:
+        disconnected_release.set()
+        message_release.set()
+        await client.close()
+
+
+async def test_close_cancels_a_pending_disconnect_handler(tmp_path: Path) -> None:
+    server = FakeServer()
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    client = Client(path, transport_factory=lambda: server, reconnect=False)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    cancelled = asyncio.Event()
+    ended = asyncio.Event()
+
+    @client.router.on(DisconnectedEvent)
+    async def on_disconnected(event: DisconnectedEvent) -> None:
+        started.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        ended.set()
+
+    server.push(Node(tag="success", attrs={"jid": ME}))
+    await asyncio.wait_for(client.connect(), timeout=5)
+    try:
+        server.inbox.put_nowait(None)
+        await asyncio.wait_for(started.wait(), timeout=5)
+        assert not ended.is_set()
+
+        await asyncio.wait_for(client.close(), timeout=5)
+        assert cancelled.is_set()
+        assert not ended.is_set()
+    finally:
+        release.set()
+        await client.close()
+
+
 async def test_logged_out_stream_error_stops_reconnecting(tmp_path: Path) -> None:
     credentials = generate_credentials()
     server = FakeServer()
