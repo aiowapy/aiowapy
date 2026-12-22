@@ -7,6 +7,14 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from aiowapy.events import AnyEvent, MessageEvent
+from aiowapy.models import (
+    MEDIA_AUDIO,
+    MEDIA_DOCUMENT,
+    MEDIA_IMAGE,
+    MEDIA_PTT,
+    MEDIA_STICKER,
+    MEDIA_VIDEO,
+)
 
 logger = logging.getLogger("aiowapy")
 
@@ -152,6 +160,12 @@ class F:
     """
 
     text = TextFilter()
+    photo = _MediaFilter(MEDIA_IMAGE)
+    video = _MediaFilter(MEDIA_VIDEO)
+    audio = _MediaFilter(MEDIA_AUDIO)
+    voice = _MediaFilter(MEDIA_PTT)
+    document = _MediaFilter(MEDIA_DOCUMENT)
+    sticker = _MediaFilter(MEDIA_STICKER)
     incoming = _Field("from_me", False)
     outgoing = _Field("from_me", True)
     group = _ChatDomainFilter("@g.us")

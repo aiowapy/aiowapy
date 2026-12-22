@@ -113,7 +113,7 @@ async def handle(event: MessageEvent) -> None:
     await client.mark_read(event)
 
 
-@client.router.message(F.media("image"))
+@client.router.message(F.photo)
 async def on_image(event: MessageEvent) -> None:
     data = await client.download_media(event.media)
 ```

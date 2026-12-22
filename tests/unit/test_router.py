@@ -392,6 +392,93 @@ async def test_media_filter() -> None:
     assert seen == ["image"]
 
 
+async def test_media_shortcuts() -> None:
+    from aiowapy.models import (
+        MEDIA_AUDIO,
+        MEDIA_DOCUMENT,
+        MEDIA_IMAGE,
+        MEDIA_PTT,
+        MEDIA_STICKER,
+        MEDIA_VIDEO,
+        MediaInfo,
+    )
+
+    def media_event(media_type: str, **kwargs: object) -> MessageEvent:
+        info = MediaInfo(
+            media_type=media_type,
+            mime_type="application/octet-stream",
+            url="https://x",
+            direct_path="/d",
+            media_key=b"k" * 32,
+            file_sha256=b"a" * 32,
+            file_enc_sha256=b"b" * 32,
+            file_length=10,
+        )
+        return MessageEvent(
+            chat_jid=str(kwargs.get("chat_jid", "1@s.whatsapp.net")),
+            sender_jid="1@s.whatsapp.net",
+            message_id="M1",
+            media=info,
+            text=kwargs.get("text") if isinstance(kwargs.get("text"), str) else None,
+        )
+
+    shortcuts = {
+        F.photo: MEDIA_IMAGE,
+        F.video: MEDIA_VIDEO,
+        F.audio: MEDIA_AUDIO,
+        F.voice: MEDIA_PTT,
+        F.document: MEDIA_DOCUMENT,
+        F.sticker: MEDIA_STICKER,
+    }
+    all_types = list(shortcuts.values())
+    text_only = message("plain text")
+    receipt = ReceiptEvent(
+        chat_jid="1@s.whatsapp.net",
+        sender_jid="1@s.whatsapp.net",
+        message_ids=("M1",),
+        receipt_type="delivered",
+    )
+
+    for flt, expected in shortcuts.items():
+        for media_type in all_types:
+            assert flt(media_event(media_type)) is (media_type == expected)
+        assert flt(text_only) is False
+        assert flt(receipt) is False
+
+    # Voice notes stay distinct from regular audio.
+    assert F.voice(media_event(MEDIA_AUDIO)) is False
+    assert F.audio(media_event(MEDIA_PTT)) is False
+
+    # Composition with |, &, and ~.
+    assert (F.photo | F.video)(media_event(MEDIA_IMAGE)) is True
+    assert (F.photo | F.video)(media_event(MEDIA_VIDEO)) is True
+    assert (F.photo | F.video)(media_event(MEDIA_STICKER)) is False
+    assert (F.audio & ~F.voice)(media_event(MEDIA_AUDIO)) is True
+    assert (F.audio & ~F.voice)(media_event(MEDIA_PTT)) is False
+    assert (F.photo & F.text)(media_event(MEDIA_IMAGE, text="caption")) is True
+    assert (F.photo & F.text)(media_event(MEDIA_IMAGE)) is False
+
+    # F.media("image") continues working alongside shortcuts.
+    assert F.media("image")(media_event(MEDIA_IMAGE)) is True
+    assert F.media("image")(media_event(MEDIA_VIDEO)) is False
+
+    router = Router()
+    seen: list[str] = []
+
+    @router.message(F.photo)
+    async def on_photo(event: MessageEvent) -> None:
+        seen.append("photo")
+
+    @router.message(F.voice)
+    async def on_voice(event: MessageEvent) -> None:
+        seen.append("voice")
+
+    assert await router.dispatch(media_event(MEDIA_IMAGE)) == 1
+    assert await router.dispatch(media_event(MEDIA_PTT)) == 1
+    assert await router.dispatch(media_event(MEDIA_AUDIO)) == 0
+    assert seen == ["photo", "voice"]
+
+
 async def test_remove_handler() -> None:
     router = Router()
     seen: list[str] = []
