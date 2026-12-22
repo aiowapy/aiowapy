@@ -34,6 +34,16 @@ LAYER_RULES: dict[str, set[str]] = {
         "aiowapy.events",
     },
     "router": {"aiowapy.protocol", "aiowapy.crypto", "aiowapy.store", "aiowapy.client"},
+    # Filters are pure predicates over events; they must stay importable on their own.
+    "filters": {
+        "aiowapy.protocol",
+        "aiowapy.crypto",
+        "aiowapy.store",
+        "aiowapy.client",
+        "aiowapy.session",
+        "aiowapy.router",
+        "aiowapy.stream",
+    },
     "store": {
         "aiowapy.client",
         "aiowapy.router",
