@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 
 import pytest
 
@@ -79,6 +80,60 @@ async def test_text_filter_equals_and_endswith() -> None:
     assert await router.dispatch(message(None)) == 0
     assert await router.dispatch(receipt) == 0
     assert matched == [("equals", "ping"), ("endswith", "report.pdf")]
+
+
+async def test_text_filter_regexp() -> None:
+    substring = F.text.regexp(r"order #\d+")
+    anchored = F.text.regexp(r"^/buy\s+\w+$")
+    insensitive = F.text.regexp(re.compile(r"urgent", re.IGNORECASE))
+    receipt = ReceiptEvent(
+        chat_jid="1@s", sender_jid="1@s", message_ids=("M1",), receipt_type="delivered"
+    )
+
+    # Positive substring matching via search (not fullmatch).
+    assert substring(message("please check order #42 today")) is True
+    assert substring(message("no order number here")) is False
+
+    # Anchored expression.
+    assert anchored(message("/buy apples")) is True
+    assert anchored(message("hey /buy apples")) is False
+    assert anchored(message("/buy apples now")) is False
+
+    # Compiled pattern preserves flags.
+    assert insensitive(message("URGENT issue")) is True
+    assert insensitive(message("Urgent: help")) is True
+    assert insensitive(message("routine update")) is False
+
+    # Missing/empty text and non-message events do not match.
+    for event in (message(None), message(""), receipt):
+        assert substring(event) is False
+        assert anchored(event) is False
+        assert insensitive(event) is False
+
+    # Invalid patterns fail eagerly at registration time.
+    router = Router()
+    with pytest.raises(re.error):
+
+        @router.message(F.text.regexp("[unclosed"))
+        async def bad(event: MessageEvent) -> None:  # pragma: no cover
+            pass
+
+    # Composition with &, |, and ~.
+    combined = insensitive & ~substring
+    assert combined(message("URGENT outage")) is True
+    assert combined(message("URGENT order #99")) is False
+    assert (substring | anchored)(message("/buy tea")) is True
+    assert (substring | anchored)(message("hello")) is False
+
+    seen: list[str] = []
+
+    @router.message(insensitive & F.incoming)
+    async def on_urgent(event: MessageEvent) -> None:
+        seen.append(event.text or "")
+
+    assert await router.dispatch(message("URGENT ping")) == 1
+    assert await router.dispatch(message("normal ping")) == 0
+    assert seen == ["URGENT ping"]
 
 
 def test_direction_shortcuts() -> None:

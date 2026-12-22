@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -91,6 +92,25 @@ class TextFilter(Filter):
 
     def equals(self, expected: str) -> Filter:
         return _All(self, _Predicate(lambda event: getattr(event, "text", None) == expected))
+
+    def regexp(self, pattern: str | re.Pattern[str]) -> Filter:
+        """Match non-empty text with ``re.search`` using a compiled or string pattern.
+
+        Compiles string patterns once during filter construction so invalid
+        expressions raise ``re.error`` at registration time. Compiled flags are
+        preserved as given.
+
+        Example::
+
+            @client.router.message(F.text.regexp(re.compile(r"order\\s+#\\d+", re.IGNORECASE)))
+            async def on_order(event: MessageEvent) -> None:
+                ...
+        """
+        compiled = pattern if isinstance(pattern, re.Pattern) else re.compile(pattern)
+        return _All(
+            self,
+            _Predicate(lambda event: compiled.search(getattr(event, "text", "") or "") is not None),
+        )
 
 
 class _MediaFilter(Filter):
