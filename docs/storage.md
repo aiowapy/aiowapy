@@ -190,5 +190,5 @@ it.
 | `app_state_*` | sync keys, collection versions and the local copy |
 | `groups` | cached group metadata |
 
-Migrations are numbered files in `wapy/store/migrations/`; the schema version lives in
+Migrations are numbered files in `src/aiowapy/store/migrations/`; the schema version lives in
 `meta`.
