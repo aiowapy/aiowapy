@@ -16,13 +16,32 @@ print(result.message_id, result.sent, result.failed, result.acked)
 | Field | Meaning |
 |---|---|
 | `message_id` | id of the stanza, also stored in the session file |
-| `sent` | device JIDs the payload was encrypted for |
+| `sent` | device JIDs the payload was encrypted for, your own other devices included |
 | `failed` | `(device_jid, reason)` for devices that could not be encrypted |
 | `acked` | `True`/`False` for the server ack, `None` if not awaited |
 
-A message counts as delivered when at least one device accepted it; per-device failures
-are reported, not raised. `wait_for_message=False` returns immediately after the frame
-is on the wire.
+`wait_for_message=False` returns immediately after the frame is on the wire.
+
+### What a result proves
+
+A send goes through three stages, and `SendResult` covers only the first two:
+
+1. **Encryption, per device.** `sent` and `failed` are filled before anything reaches the
+   server. A device in `sent` has a copy addressed to it; it has not confirmed anything.
+   Failures of single devices are reported, not raised.
+2. **Server ack.** `acked` says whether the server confirmed the message:
+    - `True`: the ack arrived. The server has the message, the recipient may not.
+    - `False`: no ack arrived within 5 seconds, or the connection closed first. The
+      message was already sent and may still arrive, so sending it again can duplicate it.
+    - `None`: you passed `wait_for_message=False`, so nobody waited.
+3. **Receipts.** Only a `ReceiptEvent` from the other side shows that the message was
+   delivered or read. It arrives later, or never, for example when the recipient has read
+   receipts turned off. See [delivery and read receipts](receiving.md#receipts-for-your-messages).
+
+`MessagingError` is raised, and nothing is sent, when no device is known for the
+recipient or when encryption failed for every device. Your own other devices count here:
+if only they could be encrypted, the call returns and the recipient's devices are all in
+`failed`.
 
 ## Replies
 
