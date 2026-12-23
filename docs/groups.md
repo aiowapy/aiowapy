@@ -30,8 +30,23 @@ for participant in info.participants:
 groups = await client.joined_groups()
 ```
 
-Results are cached for 5 minutes in the session file; `group_info(jid, refresh=True)`
-forces a server round trip.
+Three methods list or describe groups, and they do not use the same source:
+
+| Method | Returns | Source |
+|---|---|---|
+| `get_groups(limit=1000)` | `list[Peer]` | session file only, never the server |
+| `joined_groups()` | `list[GroupInfo]` | the server, on every call |
+| `group_info(jid)` | `GroupInfo` | an answer up to 5 minutes old from the session file, otherwise the server |
+| `group_info(jid, refresh=True)` | `GroupInfo` | the server |
+
+- **`get_groups()`** lists the groups the client has seen, most recently updated first.
+  It does not show that you are still a member: a group you left stays in the list. A
+  `Peer` has the JID and names, not the participants.
+- **`joined_groups()`** is the one to use for current membership. Its answers also fill
+  the cache that `group_info()` reads.
+- **`group_info()`** asks the server when it has no recent answer, and after a change
+  made through this client with `update_group_participants()` or `leave_group()`. A
+  change made elsewhere can take up to 5 minutes to show, unless you pass `refresh=True`.
 
 ## Managing
 
