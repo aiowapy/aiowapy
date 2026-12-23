@@ -40,11 +40,13 @@ A companion device has to be linked once. Two ways, both in `aiowapy.session`.
 import asyncio
 
 from aiowapy import Client
+from aiowapy.pairing import PairingQr
+from aiowapy.qr.render import render_ascii
 
 
 def show_qr(item: object) -> None:
-    # item.qr holds the string WhatsApp expects; item.ascii is the terminal rendering
-    print(item.ascii)  # type: ignore[attr-defined]
+    assert isinstance(item, PairingQr)
+    print(render_ascii(item.qr), flush=True)
 
 
 async def main() -> None:
@@ -59,6 +61,10 @@ asyncio.run(main())
 
 Open WhatsApp → Linked devices → Link a device and scan. The callback is called
 again with a fresh code when the current one expires.
+
+`item.payload` is the string WhatsApp expects, for example to draw the code with another
+library. `item.qr` is that string already encoded as a QR matrix, which `render_ascii`
+prints in the terminal. `item.ttl` is how many seconds you may keep the code on screen.
 
 ### Pairing code
 
