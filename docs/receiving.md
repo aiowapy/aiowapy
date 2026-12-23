@@ -114,6 +114,22 @@ await client.mark_read(event)                # receipt type="read"
 await client.mark_read(event, receipt_type="delivery")
 ```
 
+### Receipts for your messages
+
+When a recipient's device answers a message you sent, the client dispatches a
+`ReceiptEvent`. Match `message_ids` with the `message_id` of the
+[send result](messages.md#what-a-result-proves):
+
+```python
+@client.router.on(ReceiptEvent)
+async def on_receipt(event: ReceiptEvent) -> None:
+    if my_message_id in event.message_ids:
+        print(event.sender_jid, event.receipt_type or "no type")
+```
+
+`receipt_type` is the type from the server, such as `read`. It is an empty string when
+the receipt carries none.
+
 ## Retry receipts
 
 If decryption fails, the library asks the sender to resend (`receipt type="retry"`),
