@@ -4,6 +4,18 @@ All notable changes to this project. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking:** `Router.dispatch()` now uses first-match routing in registration order
+  for `MessageEvent` (whether registered via `router.message()` or
+  `router.on(MessageEvent, ...)`), returning `0` or `1`. A failing filter is reported
+  and search continues; once a matching handler is selected, a handler failure is
+  reported without invoking later handlers. Register specific message handlers before
+  catch-all handlers. Non-message events keep fan-out dispatch to every matching
+  handler.
+
 ## [0.3.0] — 2026-12-22
 
 Session handling, event ergonomics and router filters were expanded, with a

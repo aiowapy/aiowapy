@@ -218,7 +218,13 @@ class Router:
         self._handlers = [item for item in self._handlers if item[2] != handler]
 
     async def dispatch(self, event: AnyEvent) -> int:
-        """Call every matching handler; returns how many ran."""
+        """Dispatch ``event`` in registration order; returns how many handlers ran.
+
+        ``MessageEvent`` uses first-match routing: dispatch stops after the first
+        matching handler (whether registered via ``message()`` or ``on(MessageEvent, ...)``),
+        returning ``0`` or ``1``. All other event types fan out to every matching handler.
+        """
+        first_match = isinstance(event, MessageEvent)
         called = 0
         for event_type, filters, handler in list(self._handlers):
             if not isinstance(event, event_type):
@@ -236,6 +242,8 @@ class Router:
                     await result
             except Exception as exc:
                 self._report(exc, event)
+            if first_match:
+                return called
         return called
 
     def _report(self, exc: BaseException, event: AnyEvent) -> None:

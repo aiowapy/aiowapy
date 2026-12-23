@@ -63,7 +63,9 @@ An incoming message stanza follows this path on `main`:
 3. [`Router.dispatch`](src/aiowapy/router.py) iterates over a snapshot of registered
    handlers in registration order, checks `isinstance(event, event_type)` and every
    filter predicate, awaits awaitable handlers, and reports filter/handler errors via
-   `router.on_error` (or `logger.exception`) so one failure does not stop the rest.
+   `router.on_error` (or `logger.exception`). For `MessageEvent`, dispatch stops after
+   the first matching handler (returning `0` or `1`); non-message events fan out to
+   every matching handler so one failure does not stop the rest.
 
 By contrast, connection lifecycle events — `ConnectedEvent` and `DisconnectedEvent`
 in [`src/aiowapy/client.py`](src/aiowapy/client.py) — are **directly awaited** via

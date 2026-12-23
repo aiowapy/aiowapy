@@ -1,7 +1,8 @@
 # Receiving
 
 Incoming stanzas are decrypted, turned into events and handed to the router. Handlers can
-be sync or async; a failing handler is logged and does not stop the others.
+be sync or async. `MessageEvent` uses first-match routing in registration order (at most one
+handler runs per message); all other events fan out to every matching handler.
 
 ## Events
 
@@ -58,9 +59,22 @@ async def photo(event: MessageEvent) -> None: ...
 async def long_text(event: MessageEvent) -> None: ...
 ```
 
-Available: `F.text` (`.contains`, `.startswith`, `.endswith`, `.equals`), `F.chat`,
-`F.sender`, `F.message_id`, `F.from_me`, `F.incoming`, `F.outgoing`,
-`F.media(type)`, `F.custom(predicate)`.
+Available: `F.text` (`.contains`, `.startswith`, `.endswith`, `.equals`, `.regexp`),
+`F.chat`, `F.sender`, `F.message_id`, `F.from_me`, `F.incoming`, `F.outgoing`,
+`F.group`, `F.private`, `F.photo`, `F.video`, `F.audio`, `F.voice`, `F.document`,
+`F.sticker`, `F.media(type)`, `F.custom(predicate)`.
+
+## Dispatch order
+
+Handlers are evaluated in registration order:
+
+- **`MessageEvent` (first-match):** dispatch runs only the first handler whose filters all
+  pass — whether registered with `@client.router.message(...)` or
+  `@client.router.on(MessageEvent, ...)` — and returns `0` or `1`. Register specific
+  handlers (for example commands like `/cancel` or `/start`) before broader or catch-all
+  handlers.
+- **All other events (fan-out):** every matching handler runs in registration order, and
+  `dispatch()` returns the total number of handlers called.
 
 ## Offline routing
 
@@ -141,8 +155,13 @@ library drops the broken session and resends the stored payload from its outbox.
 
 ## Handler errors
 
-`router.on_error` receives `(exception, event)`; without it the traceback is logged. One
-broken handler never silences the rest.
+`router.on_error` receives `(exception, event)`; without it the traceback is logged.
+
+- If a filter raises, the error is reported and the router keeps checking later handlers.
+- On `MessageEvent`, once a matching handler is selected, an exception in that handler is
+  reported without trying any later handler.
+- On non-message events (fan-out), a broken handler never silences the rest.
+- `asyncio.CancelledError` always propagates.
 
 ## Removing a temporary handler
 

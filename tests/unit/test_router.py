@@ -352,17 +352,173 @@ async def test_failing_handler_does_not_stop_the_rest() -> None:
     seen: list[str] = []
     router.on_error = lambda exc, event: errors.append(exc)
 
+    @router.on(ReceiptEvent)
+    async def broken(event: ReceiptEvent) -> None:
+        raise RuntimeError("boom")
+
+    @router.on(ReceiptEvent)
+    async def healthy(event: ReceiptEvent) -> None:
+        seen.append("ok")
+
+    receipt = ReceiptEvent(
+        chat_jid="1@s", sender_jid="1@s", message_ids=("M1",), receipt_type="delivered"
+    )
+    assert await router.dispatch(receipt) == 2
+    assert seen == ["ok"]
+    assert len(errors) == 1
+
+
+async def test_message_first_match_stops_after_first_matching_handler() -> None:
+    router = Router()
+    seen: list[str] = []
+
+    @router.message(F.text.startswith("/start"))
+    async def on_start(event: MessageEvent) -> None:
+        seen.append("start")
+
+    @router.on(MessageEvent, F.text)
+    async def on_any_text(event: MessageEvent) -> None:
+        seen.append("text")
+
+    assert await router.dispatch(message("/start")) == 1
+    assert seen == ["start"]
+
+    seen.clear()
+    assert await router.dispatch(message("hello")) == 1
+    assert seen == ["text"]
+
+    seen.clear()
+    assert await router.dispatch(message(None)) == 0
+    assert seen == []
+
+
+async def test_message_on_registration_uses_first_match() -> None:
+    router = Router()
+    seen: list[str] = []
+
+    @router.on(MessageEvent, F.text)
+    async def first(event: MessageEvent) -> None:
+        seen.append("first")
+
     @router.message()
+    async def second(event: MessageEvent) -> None:
+        seen.append("second")
+
+    assert await router.dispatch(message("hi")) == 1
+    assert seen == ["first"]
+
+
+async def test_message_catch_all_ordering() -> None:
+    # Catch-all registered first shadows more specific handlers registered after it.
+    shadowing = Router()
+    seen: list[str] = []
+
+    @shadowing.message()
+    async def catch_all(event: MessageEvent) -> None:
+        seen.append("catch_all")
+
+    @shadowing.message(F.text.equals("/cancel"))
+    async def specific(event: MessageEvent) -> None:
+        seen.append("specific")
+
+    assert await shadowing.dispatch(message("/cancel")) == 1
+    assert seen == ["catch_all"]
+
+    # Registering specific handlers before the catch-all dispatches the specific one.
+    ordered = Router()
+    seen = []
+
+    @ordered.message(F.text.equals("/cancel"))
+    async def cancel(event: MessageEvent) -> None:
+        seen.append("cancel")
+
+    @ordered.message()
+    async def fallback(event: MessageEvent) -> None:
+        seen.append("fallback")
+
+    assert await ordered.dispatch(message("/cancel")) == 1
+    assert await ordered.dispatch(message("other")) == 1
+    assert seen == ["cancel", "fallback"]
+
+
+async def test_message_filter_failure_continues_search() -> None:
+    router = Router()
+    errors: list[BaseException] = []
+    seen: list[str] = []
+    router.on_error = lambda exc, event: errors.append(exc)
+
+    def broken_filter(event: AnyEvent) -> bool:
+        raise ValueError("bad filter")
+
+    @router.message(F.custom(broken_filter))
+    async def skipped(event: MessageEvent) -> None:  # pragma: no cover
+        seen.append("skipped")
+
+    @router.message(F.text)
+    async def fallback(event: MessageEvent) -> None:
+        seen.append(event.text or "")
+
+    assert await router.dispatch(message("hi")) == 1
+    assert seen == ["hi"]
+    assert len(errors) == 1
+    assert isinstance(errors[0], ValueError)
+
+
+async def test_message_handler_failure_stops_without_trying_next_handler() -> None:
+    router = Router()
+    errors: list[BaseException] = []
+    seen: list[str] = []
+    router.on_error = lambda exc, event: errors.append(exc)
+
+    @router.message(F.text)
     async def broken(event: MessageEvent) -> None:
+        seen.append("broken")
         raise RuntimeError("boom")
 
     @router.message()
-    async def healthy(event: MessageEvent) -> None:
-        seen.append("ok")
+    async def fallback(event: MessageEvent) -> None:  # pragma: no cover
+        seen.append("fallback")
 
-    assert await router.dispatch(message("hi")) == 2
-    assert seen == ["ok"]
+    assert await router.dispatch(message("hi")) == 1
+    assert seen == ["broken"]
     assert len(errors) == 1
+    assert isinstance(errors[0], RuntimeError)
+
+
+async def test_message_handler_cancellation_propagates() -> None:
+    router = Router()
+    seen: list[str] = []
+
+    @router.message()
+    async def cancelled(event: MessageEvent) -> None:
+        raise asyncio.CancelledError
+
+    @router.message()
+    async def fallback(event: MessageEvent) -> None:  # pragma: no cover
+        seen.append("fallback")
+
+    with pytest.raises(asyncio.CancelledError):
+        await router.dispatch(message("hi"))
+    assert seen == []
+
+
+async def test_non_message_events_preserve_fan_out() -> None:
+    router = Router()
+    seen: list[str] = []
+
+    @router.on(ReceiptEvent)
+    async def first(event: ReceiptEvent) -> None:
+        seen.append("first")
+
+    @router.on(ReceiptEvent)
+    async def second(event: ReceiptEvent) -> None:
+        seen.append("second")
+
+    receipt = ReceiptEvent(
+        chat_jid="1@s", sender_jid="1@s", message_ids=("M1",), receipt_type="delivered"
+    )
+    assert await router.dispatch(receipt) == 2
+    assert seen == ["first", "second"]
 
 
 async def test_media_filter() -> None:
@@ -509,6 +665,43 @@ async def test_broken_error_hook_does_not_stop_dispatch(
     fail_filter: bool, expected: int, caplog: pytest.LogCaptureFixture
 ) -> None:
     router = Router()
+    seen: list[ReceiptEvent] = []
+    errors: list[BaseException] = []
+    event = ReceiptEvent(
+        chat_jid="1@s", sender_jid="1@s", message_ids=("private payload",), receipt_type="delivered"
+    )
+
+    def report(exc: BaseException, current: AnyEvent) -> None:
+        errors.append(exc)
+        raise ValueError(current)
+
+    def predicate(current: AnyEvent) -> bool:
+        if fail_filter:
+            raise LookupError(current)
+        return True
+
+    router.on_error = report
+
+    @router.on(ReceiptEvent, F.custom(predicate))
+    async def broken(current: ReceiptEvent) -> None:
+        raise RuntimeError(current)
+
+    router.on(ReceiptEvent)(seen.append)
+    assert await router.dispatch(event) == expected
+    assert seen == [event]
+    assert len(errors) == 1
+    assert type(errors[0]) is (LookupError if fail_filter else RuntimeError)
+    assert type(errors[0]).__name__ in caplog.text
+    assert "ValueError" in caplog.text
+    assert "on_error" in caplog.text
+    assert "private payload" not in caplog.text
+
+
+@pytest.mark.parametrize(("fail_filter", "expect_second"), [(True, True), (False, False)])
+async def test_message_broken_error_hook_respects_first_match(
+    fail_filter: bool, expect_second: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    router = Router()
     seen: list[MessageEvent] = []
     errors: list[BaseException] = []
     event = message("private payload")
@@ -529,8 +722,8 @@ async def test_broken_error_hook_does_not_stop_dispatch(
         raise RuntimeError(current)
 
     router.message()(seen.append)
-    assert await router.dispatch(event) == expected
-    assert seen == [event]
+    assert await router.dispatch(event) == 1
+    assert seen == ([event] if expect_second else [])
     assert len(errors) == 1
     assert type(errors[0]) is (LookupError if fail_filter else RuntimeError)
     assert type(errors[0]).__name__ in caplog.text
@@ -572,25 +765,62 @@ async def test_router_registration_changes_apply_on_next_dispatch() -> None:
     calls: list[str] = []
     swapped = False
 
-    async def replacement(event: MessageEvent) -> None:
-        calls.append(f"replacement:{event.text}")
+    def receipt(msg_id: str) -> ReceiptEvent:
+        return ReceiptEvent(
+            chat_jid="1@s", sender_jid="1@s", message_ids=(msg_id,), receipt_type="delivered"
+        )
 
-    async def second(event: MessageEvent) -> None:
-        calls.append(f"second:{event.text}")
+    async def replacement(event: ReceiptEvent) -> None:
+        calls.append(f"replacement:{event.message_ids[0]}")
 
-    @router.message()
-    async def first(event: MessageEvent) -> None:
+    async def second(event: ReceiptEvent) -> None:
+        calls.append(f"second:{event.message_ids[0]}")
+
+    @router.on(ReceiptEvent)
+    async def first(event: ReceiptEvent) -> None:
         nonlocal swapped
-        calls.append(f"first:{event.text}")
+        calls.append(f"first:{event.message_ids[0]}")
         if not swapped:
             swapped = True
             router.remove(second)
-            router.message()(replacement)
+            router.on(ReceiptEvent)(replacement)
 
-    router.message()(second)
+    router.on(ReceiptEvent)(second)
 
-    assert await router.dispatch(message("one")) == 2
+    assert await router.dispatch(receipt("one")) == 2
     assert calls == ["first:one", "second:one"]
 
-    assert await router.dispatch(message("two")) == 2
+    assert await router.dispatch(receipt("two")) == 2
     assert calls == ["first:one", "second:one", "first:two", "replacement:two"]
+
+
+async def test_message_dispatch_uses_handler_snapshot_during_filter_search() -> None:
+    router = Router()
+    calls: list[str] = []
+    mutated = False
+
+    async def added_during_search(event: MessageEvent) -> None:
+        calls.append(f"added:{event.text}")
+
+    async def original_second(event: MessageEvent) -> None:
+        calls.append(f"second:{event.text}")
+
+    def mutating_filter(event: AnyEvent) -> bool:
+        nonlocal mutated
+        if not mutated:
+            mutated = True
+            router.remove(original_second)
+            router.message()(added_during_search)
+        return False
+
+    @router.message(F.custom(mutating_filter))
+    async def first(event: MessageEvent) -> None:  # pragma: no cover
+        calls.append("first")
+
+    router.message()(original_second)
+
+    assert await router.dispatch(message("one")) == 1
+    assert calls == ["second:one"]
+
+    assert await router.dispatch(message("two")) == 1
+    assert calls == ["second:one", "added:two"]
