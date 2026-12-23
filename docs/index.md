@@ -16,7 +16,7 @@ No official Cloud API, no Go bridge, no subprocess: `import aiowapy` and go.
 pip install aiowapy
 ```
 
-The distribution is called **aiowapy**, the import is **`wapy`**:
+The distribution is called **aiowapy**, and so is the import:
 
 ```python
 from aiowapy import Client
