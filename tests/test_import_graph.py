@@ -34,6 +34,13 @@ LAYER_RULES: dict[str, set[str]] = {
         "aiowapy.events",
     },
     "router": {"aiowapy.protocol", "aiowapy.crypto", "aiowapy.store", "aiowapy.client"},
+    "fsm": {
+        "aiowapy.protocol",
+        "aiowapy.crypto",
+        "aiowapy.store",
+        "aiowapy.client",
+        "aiowapy.router",
+    },
     "store": {
         "aiowapy.client",
         "aiowapy.router",

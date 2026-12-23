@@ -16,6 +16,7 @@ from aiowapy.events import (
     ReceiptEvent,
     RevokeEvent,
 )
+from aiowapy.fsm import State, StatesGroup
 from aiowapy.pairing import PairingPlatform, PairingPlatformLike
 from aiowapy.router import F, Router
 from aiowapy.session import ClientSession, SessionError, SessionState
@@ -45,6 +46,8 @@ __all__ = [
     "Router",
     "SessionError",
     "SessionState",
+    "State",
+    "StatesGroup",
     "StoreError",
     "StoreNotOpenError",
     "WapyError",
