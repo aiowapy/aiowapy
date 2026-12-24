@@ -10,6 +10,8 @@ All notable changes to this project. The format follows
 
 - `aiowapy.filters.parse_command()` and the frozen `CommandObject` it returns: standalone
   parsing of a command prefix, name and arguments from a message text (#126).
+- `MimeType` (`StrEnum`) and `MimeTypeLike`: completion hints for common MIME strings on
+  the `Client` media send methods. Any other string is still accepted (#114).
 
 ### Changed
 

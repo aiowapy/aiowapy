@@ -21,6 +21,31 @@ MediaTypeLike = MediaType | MediaTypeLiteral
 _MEDIA_BY_VALUE: dict[str, MediaType] = {member.value: member for member in MediaType}
 
 
+class MimeType(StrEnum):
+    """Common MIME strings. Any other string is just as valid for ``mime_type``."""
+
+    IMAGE_JPEG = "image/jpeg"
+    IMAGE_WEBP = "image/webp"
+    VIDEO_MP4 = "video/mp4"
+    AUDIO_OGG = "audio/ogg"
+    AUDIO_OGG_OPUS = "audio/ogg; codecs=opus"
+    APPLICATION_PDF = "application/pdf"
+    APPLICATION_OCTET_STREAM = "application/octet-stream"
+
+
+MimeTypeLiteral = Literal[
+    "image/jpeg",
+    "image/webp",
+    "video/mp4",
+    "audio/ogg",
+    "audio/ogg; codecs=opus",
+    "application/pdf",
+    "application/octet-stream",
+]
+# MIME types are open-ended, so ``str`` stays in the alias; the literals are editor hints.
+MimeTypeLike = MimeType | MimeTypeLiteral | str
+
+
 def normalize_media_type(value: str) -> MediaType | str:
     """Return the matching ``MediaType`` for known wire strings, leaving unknown values intact."""
     if isinstance(value, MediaType):
@@ -28,4 +53,12 @@ def normalize_media_type(value: str) -> MediaType | str:
     return _MEDIA_BY_VALUE.get(value, value)
 
 
-__all__ = ["MediaType", "MediaTypeLike", "MediaTypeLiteral", "normalize_media_type"]
+__all__ = [
+    "MediaType",
+    "MediaTypeLike",
+    "MediaTypeLiteral",
+    "MimeType",
+    "MimeTypeLike",
+    "MimeTypeLiteral",
+    "normalize_media_type",
+]

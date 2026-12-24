@@ -13,7 +13,7 @@ from typing import Any
 
 from aiowapy.creds import DeviceCredentials, generate_credentials
 from aiowapy.crypto.primitives import generate_keypair
-from aiowapy.enums import MediaTypeLike
+from aiowapy.enums import MediaTypeLike, MimeTypeLike
 from aiowapy.errors import WapyError
 from aiowapy.events import (
     AnyEvent,
@@ -605,7 +605,7 @@ class Client:
         *,
         caption: str | None = None,
         file_name: str | None = None,
-        mime_type: str | None = None,
+        mime_type: MimeTypeLike | None = None,
         seconds: int | None = None,
         width: int | None = None,
         height: int | None = None,
@@ -617,7 +617,7 @@ class Client:
             media_type,
             caption=caption,
             file_name=file_name,
-            mime_type=mime_type or default_mime_type(media_type),
+            mime_type=str(mime_type or default_mime_type(media_type)),
             seconds=seconds,
             width=width,
             height=height,
@@ -635,7 +635,7 @@ class Client:
         data: bytes,
         *,
         caption: str | None = None,
-        mime_type: str | None = None,
+        mime_type: MimeTypeLike | None = None,
         wait_for_message: bool = True,
     ) -> SendResult:
         return await self.send_media(
@@ -654,7 +654,7 @@ class Client:
         *,
         caption: str | None = None,
         seconds: int | None = None,
-        mime_type: str | None = None,
+        mime_type: MimeTypeLike | None = None,
         wait_for_message: bool = True,
     ) -> SendResult:
         return await self.send_media(
@@ -674,7 +674,7 @@ class Client:
         *,
         voice_note: bool = False,
         seconds: int | None = None,
-        mime_type: str | None = None,
+        mime_type: MimeTypeLike | None = None,
         wait_for_message: bool = True,
     ) -> SendResult:
         media_type = MEDIA_PTT if voice_note else MEDIA_AUDIO
@@ -693,7 +693,7 @@ class Client:
         data: bytes,
         *,
         file_name: str,
-        mime_type: str = "application/octet-stream",
+        mime_type: MimeTypeLike = "application/octet-stream",
         caption: str | None = None,
         wait_for_message: bool = True,
     ) -> SendResult:
