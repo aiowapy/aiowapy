@@ -1085,11 +1085,15 @@ class Client:
             await self._handle_reaction(received)
             return
         if received.parsed is not None and received.parsed.protocol is not None:
-            await self._handle_protocol_event(received)
             protocol = received.parsed.protocol
-            await self._ack_sync_message(
-                node, history=protocol.kind == "history_sync" and bool(protocol.raw)
-            )
+            if protocol.kind == "history_sync" and protocol.raw:
+                task = asyncio.get_running_loop().create_task(
+                    self._store_history_and_ack(protocol.raw, node), name="wapy-history-sync"
+                )
+                self._track(task)
+                return
+            await self._handle_protocol_event(received)
+            await self._ack_sync_message(node, history=protocol.kind == "history_sync")
             return
 
         await self._record_incoming(received)
@@ -1161,11 +1165,6 @@ class Client:
             return
         store = self._require_store()
         if protocol.kind == "history_sync":
-            if protocol.raw:
-                task = asyncio.get_running_loop().create_task(
-                    self._store_history(protocol.raw), name="wapy-history-sync"
-                )
-                self._track(task)
             return
         if protocol.kind == "revoke":
             await store.mark_message_deleted(received.chat_jid, protocol.message_id)
@@ -1192,15 +1191,23 @@ class Client:
                 )
             )
 
-    async def _store_history(self, raw_notification: bytes) -> None:
+    async def _store_history_and_ack(self, raw_notification: bytes, node: Node) -> None:
+        if not await self._store_history(raw_notification):
+            return
+        try:
+            await self._ack_sync_message(node, history=True)
+        except Exception:
+            logger.exception("failed to acknowledge history sync")
+
+    async def _store_history(self, raw_notification: bytes) -> bool:
         service = self._history
         if service is None:
-            return
+            return False
         try:
             result = await service.handle_raw(raw_notification)
         except Exception as exc:
             logger.warning("history sync failed: %s", exc)
-            return
+            return False
         self._emit(
             HistorySyncEvent(
                 sync_type=result.sync_type,
@@ -1210,6 +1217,7 @@ class Client:
                 has_more=result.has_more,
             )
         )
+        return True
 
     async def _accept_app_state_keys(self, keys: tuple[tuple[bytes, bytes], ...]) -> None:
         store = self._require_store()

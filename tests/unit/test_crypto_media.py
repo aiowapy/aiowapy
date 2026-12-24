@@ -33,6 +33,8 @@ def test_info_strings_match_reference() -> None:
     assert media_info("gif") == "WhatsApp Video Keys"
     assert media_info("ptt") == "WhatsApp Audio Keys"
     assert media_info("sticker") == "WhatsApp Image Keys"
+    assert media_info("md-app-state") == "WhatsApp App State Keys"
+    assert media_info("md-msg-hist") == "WhatsApp History Keys"
 
 
 def test_unknown_media_type_raises() -> None:

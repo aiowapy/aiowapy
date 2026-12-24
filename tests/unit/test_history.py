@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import zlib
 
 import pytest
 
@@ -22,7 +23,7 @@ CHAT = "491234567890@s.whatsapp.net"
 GROUP = "120363000000000001@g.us"
 
 
-def history_blob() -> bytes:
+def history_body() -> bytes:
     direct = encode_history_message(
         CHAT, "H1", encode_text("first"), timestamp=100, participant=CHAT
     )
@@ -39,7 +40,11 @@ def history_blob() -> bytes:
     body += message_field(15, bytes_field(1, CHAT.encode()) + bytes_field(2, b"11111@lid"))
     body += varint_field(5, 2)
     body += varint_field(6, 100)
-    return gzip.compress(body)
+    return body
+
+
+def history_blob() -> bytes:
+    return gzip.compress(history_body())
 
 
 def test_parse_history_sync() -> None:
@@ -59,6 +64,12 @@ def test_parse_history_sync() -> None:
     assert direct.messages[0].outgoing is False
     assert direct.messages[1].outgoing is True
     assert direct.messages[0].timestamp == 100
+
+
+def test_zlib_history_is_accepted() -> None:
+    history = parse_history_sync(zlib.compress(history_body()))
+    assert history.message_count == 3
+    assert history.conversations[0].name == "Alice"
 
 
 def test_history_media_message_is_parsed() -> None:

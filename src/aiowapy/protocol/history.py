@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+import zlib
 from dataclasses import dataclass, field
 
 from aiowapy.errors import WapyError
@@ -143,10 +144,14 @@ def parse_notification(raw: bytes) -> HistorySyncNotification:
 
 
 def decompress(blob: bytes) -> bytes:
-    """History blobs are gzipped; inline bootstrap payloads are already plain."""
+    """History blobs are gzip- or zlib-compressed; inline bootstrap payloads are zlib."""
     try:
         return gzip.decompress(blob)
-    except (OSError, EOFError):
+    except (OSError, EOFError, zlib.error):
+        pass
+    try:
+        return zlib.decompress(blob)
+    except zlib.error:
         return blob
 
 

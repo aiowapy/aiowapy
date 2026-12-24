@@ -33,7 +33,7 @@ MEDIA_INFO: dict[str, str] = {
     "thumbnail-video": "Video Thumbnail",
     "thumbnail-link": "Link Thumbnail",
     "md-app-state": "App State",
-    "md-msg-hist": "Message History",
+    "md-msg-hist": "History",
     "product-image": "Product Image",
     "product-catalog-image": "Product Catalog Image",
 }

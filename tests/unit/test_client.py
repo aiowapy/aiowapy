@@ -325,6 +325,15 @@ async def test_login_queries_preserve_early_nodes(tmp_path: Path) -> None:
         await client.close()
 
 
+async def wait_for_receipts(server: FakeServer, count: int) -> list[Node]:
+    for _ in range(100):
+        receipts = server.nodes("receipt")
+        if len(receipts) >= count:
+            return receipts
+        await asyncio.sleep(0)
+    return server.nodes("receipt")
+
+
 async def test_peer_history_receipts(tmp_path: Path, monkeypatch) -> None:
     from unittest.mock import AsyncMock
 
@@ -336,13 +345,33 @@ async def test_peer_history_receipts(tmp_path: Path, monkeypatch) -> None:
         parsed = ParsedMessage(protocol=ParsedProtocol("history_sync", "", raw=b"test"))
         received = ReceivedMessage(ME, ME, "sync-id", ME, None, False, parsed=parsed)
         monkeypatch.setattr(MessageReceiver, "receive", AsyncMock(return_value=received))
-        monkeypatch.setattr(client, "_store_history", AsyncMock())
+        monkeypatch.setattr(client, "_store_history", AsyncMock(return_value=True))
         node = Node(tag="message", attrs={"id": "sync-id", "from": ME, "category": "peer"})
         await client._handle_message(node)
-        receipts = server.nodes("receipt")
+        receipts = await wait_for_receipts(server, 2)
         assert [r.attrs["type"] for r in receipts] == ["hist_sync", "peer_msg"]
         assert all(r.attrs["to"] == "491111111111@s.whatsapp.net" for r in receipts)
         assert all(r.attrs["id"] == "sync-id" for r in receipts)
+    finally:
+        await client.close()
+
+
+async def test_peer_history_failure_is_not_acknowledged(tmp_path: Path, monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from aiowapy.messaging.receiving import MessageReceiver, ReceivedMessage
+    from aiowapy.protocol.messages import ParsedMessage, ParsedProtocol
+
+    client, server, _ = await connected_client(tmp_path, auto_receipts=False)
+    try:
+        parsed = ParsedMessage(protocol=ParsedProtocol("history_sync", "", raw=b"test"))
+        received = ReceivedMessage(ME, ME, "sync-id", ME, None, False, parsed=parsed)
+        monkeypatch.setattr(MessageReceiver, "receive", AsyncMock(return_value=received))
+        monkeypatch.setattr(client, "_store_history", AsyncMock(return_value=False))
+        node = Node(tag="message", attrs={"id": "sync-id", "from": ME, "category": "peer"})
+        await client._handle_message(node)
+        await asyncio.sleep(0)
+        assert server.nodes("receipt") == []
     finally:
         await client.close()
 
