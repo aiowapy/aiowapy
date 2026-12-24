@@ -58,6 +58,35 @@ default MIME string (`"audio/ogg"` when `voice_note=False`, `"audio/ogg; codecs=
 `voice_note=True`). Always match `mime_type` to the format of your `data` bytes (for example
 `"audio/mpeg"` for MP3), and pass `seconds` explicitly when you want duration metadata attached.
 
+### MIME types
+
+`mime_type` accepts a `MimeType` member or any string. Common values are listed in
+`MimeType` and hinted as literals, so editors can suggest them:
+
+```python
+from aiowapy import MimeType
+
+await client.send_document(
+    chat, pdf_bytes, file_name="report.pdf", mime_type=MimeType.APPLICATION_PDF
+)
+await client.send_image(chat, webp_bytes, mime_type="image/webp")
+```
+
+The list is not a restriction. Vendor types and types with parameters are sent as
+written:
+
+```python
+await client.send_document(
+    chat,
+    sheet_bytes,
+    file_name="data.xlsx",
+    mime_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+)
+await client.send_document(
+    chat, csv_bytes, file_name="data.csv", mime_type="text/csv; charset=utf-8"
+)
+```
+
 ## Receiving
 
 Incoming attachments arrive as metadata in the `MessageEvent`; the bytes are downloaded
