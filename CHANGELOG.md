@@ -6,6 +6,11 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `aiowapy.filters.parse_command()` and the frozen `CommandObject` it returns: standalone
+  parsing of a command prefix, name and arguments from a message text (#126).
+
 ### Changed
 
 - **Breaking:** `Router.dispatch()` now uses first-match routing in registration order
