@@ -4,7 +4,7 @@ All notable changes to this project. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] — 2026-12-24
 
 ### Added
 
@@ -22,6 +22,12 @@ All notable changes to this project. The format follows
   reported without invoking later handlers. Register specific message handlers before
   catch-all handlers. Non-message events keep fan-out dispatch to every matching
   handler.
+
+### Fixed
+
+- History sync after pairing now decodes zlib-compressed inline chunks, uses the
+  correct `WhatsApp History Keys` label for `md-msg-hist` media, and acknowledges a
+  history sync message only after the chunk was stored successfully.
 
 ## [0.3.0] — 2026-12-22
 
