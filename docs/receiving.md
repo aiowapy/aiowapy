@@ -211,3 +211,27 @@ async def on_history(event: HistorySyncEvent) -> None:
 
 Do not send automated replies for imported history messages. See
 [Storage and history](storage.md#history-sync) for the session schema and chunk table details.
+
+## Offline commands
+
+[`examples/offline_commands.py`][offline-commands] combines `parse_command()` with router
+filters: `/start` and `/echo` each get a handler, and `F.incoming & F.text.regexp(...)`
+picks up order numbers in other messages. It also needs no connection or session file:
+
+[offline-commands]: https://github.com/aiowapy/aiowapy/blob/main/examples/offline_commands.py
+
+```bash
+uv run --offline --no-sync python examples/offline_commands.py
+```
+
+Expected output:
+
+```text
+on_start: '/start'
+on_echo: '/echo track #7' args='track #7'
+on_order: 'where is order #42?'
+no handler: '/start123'
+no handler: 'hello'
+```
+
+`/start123` is a different command from `/start`, so no handler runs for it.
