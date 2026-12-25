@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 
 import pytest
 
 from aiowapy.events import AnyEvent, MessageEvent, ReceiptEvent
-from aiowapy.router import F, Router
+from aiowapy.router import F, Filter, Router
 
 
 def message(text: str | None = None, **kwargs: object) -> MessageEvent:
@@ -236,6 +237,83 @@ def test_chat_type_shortcuts() -> None:
     assert (F.private & F.text)(private_lid) is True
     assert (F.private & F.text)(group_from_private_sender) is False
     assert (F.private & F.text)(broadcast) is False
+
+
+def test_chat_in_and_sender_in_match_exact_jids() -> None:
+    group, alice, bob = "120363@g.us", "1@s.whatsapp.net", "2@s.whatsapp.net"
+    alice_in_group = message("hi", chat_jid=group, sender_jid=alice)
+    bob_in_private = message("hi", chat_jid=bob, sender_jid=bob)
+
+    # Any of the given JIDs matches, and each filter reads only its own field.
+    assert F.chat_in(group, bob)(alice_in_group) is True
+    assert F.chat_in(group, bob)(bob_in_private) is True
+    assert F.chat_in(alice)(alice_in_group) is False
+    assert F.sender_in(alice, bob)(alice_in_group) is True
+    assert F.sender_in(alice, bob)(bob_in_private) is True
+    assert F.sender_in(group)(alice_in_group) is False
+
+    # JIDs are compared whole: no prefix, device or domain matching.
+    for other in ("1", "11@s.whatsapp.net", "1:2@s.whatsapp.net", "1@lid"):
+        assert F.sender_in(other)(alice_in_group) is False
+
+    # Composes with other filters.
+    assert (F.chat_in(group, bob) & F.sender_in(alice))(alice_in_group) is True
+    assert (F.chat_in(group, bob) & F.sender_in(alice))(bob_in_private) is False
+    assert (~F.sender_in(alice))(bob_in_private) is True
+
+
+def test_chat_in_and_sender_in_accept_flat_iterables() -> None:
+    group, alice, bob = "120363@g.us", "1@s.whatsapp.net", "2@s.whatsapp.net"
+    alice_in_group = message("hi", chat_jid=group, sender_jid=alice)
+    bob_in_private = message("hi", chat_jid=bob, sender_jid=bob)
+
+    for collection in ([group, bob], (group, bob), {group, bob}, frozenset({group, bob})):
+        assert F.chat_in(collection)(alice_in_group) is True
+        assert F.chat_in(collection)(bob_in_private) is True
+    for collection in ([alice, bob], (alice, bob), {alice, bob}, frozenset({alice, bob})):
+        assert F.sender_in(collection)(alice_in_group) is True
+        assert F.sender_in(collection)(bob_in_private) is True
+
+    generated = (jid for jid in (alice, bob))
+    assert F.sender_in(generated)(alice_in_group) is True
+
+    # Mixed positional JIDs and iterables are flattened one level.
+    assert F.chat_in([group], bob)(bob_in_private) is True
+    assert (F.chat_in([group], bob) & F.sender_in([alice]))(alice_in_group) is True
+    assert (F.chat_in([group], bob) & F.sender_in([alice]))(bob_in_private) is False
+
+
+def test_chat_in_and_sender_in_match_only_messages() -> None:
+    jid = "1@s.whatsapp.net"
+    receipt = ReceiptEvent(
+        chat_jid=jid, sender_jid=jid, message_ids=("M1",), receipt_type="delivered"
+    )
+
+    assert F.chat_in(jid)(receipt) is False
+    assert F.sender_in(jid)(receipt) is False
+
+
+@pytest.mark.parametrize("build", [F.chat_in, F.sender_in])
+def test_chat_in_and_sender_in_validate_jids(build: Callable[..., Filter]) -> None:
+    jid = "1@s.whatsapp.net"
+
+    with pytest.raises(ValueError, match="at least one JID"):
+        build()
+    for empty in ([], (), set(), iter(())):
+        with pytest.raises(ValueError, match="at least one JID"):
+            build(empty)
+    for jids in (("",), [""], (jid, ""), [jid, ""]):
+        with pytest.raises(ValueError, match="must not be empty"):
+            build(jids)
+
+    for value in ([1], (None,), ["ok", 2]):
+        with pytest.raises(TypeError, match="JIDs must be strings"):
+            build(value)
+    with pytest.raises(TypeError, match="JIDs must be strings or iterables"):
+        build(None)
+    for nested in ([[jid]], [("a", "b")], {("a", "b")}, [jid, ["nested"]]):
+        with pytest.raises(TypeError, match="nested JID collections"):
+            build(nested)
 
 
 async def test_filters_combine() -> None:
