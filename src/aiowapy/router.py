@@ -146,6 +146,23 @@ class _ChatDomainFilter(Filter):
         return isinstance(chat_jid, str) and any(chat_jid.endswith(d) for d in self._domains)
 
 
+class _JidInFilter(Filter):
+    """Matches one MessageEvent JID field against a fixed set of exact JIDs."""
+
+    def __init__(self, name: str, jids: tuple[str, ...]) -> None:
+        if not jids:
+            raise ValueError("at least one JID is required")
+        if not all(isinstance(jid, str) for jid in jids):
+            raise TypeError("JIDs must be strings; unpack a collection with *")
+        if "" in jids:
+            raise ValueError("JIDs must not be empty")
+        self._name = name
+        self._jids = frozenset(jids)
+
+    def __call__(self, event: AnyEvent) -> bool:
+        return isinstance(event, MessageEvent) and getattr(event, self._name) in self._jids
+
+
 class F:
     """Ready-made filters, in the style of a bot framework's `F` namespace.
 
@@ -177,8 +194,26 @@ class F:
         return _Field("chat_jid", jid)
 
     @staticmethod
+    def chat_in(*jids: str) -> Filter:
+        """Match a message whose ``chat_jid`` is exactly one of ``jids``.
+
+        Unlike ``F.chat``, it matches no other event type. Raises ``ValueError``
+        when no JID is given or one is empty.
+        """
+        return _JidInFilter("chat_jid", jids)
+
+    @staticmethod
     def sender(jid: str) -> Filter:
         return _Field("sender_jid", jid)
+
+    @staticmethod
+    def sender_in(*jids: str) -> Filter:
+        """Match a message whose ``sender_jid`` is exactly one of ``jids``.
+
+        Unlike ``F.sender``, it matches no other event type. Raises ``ValueError``
+        when no JID is given or one is empty.
+        """
+        return _JidInFilter("sender_jid", jids)
 
     @staticmethod
     def message_id(message_id: str) -> Filter:
