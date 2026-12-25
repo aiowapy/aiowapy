@@ -4,6 +4,12 @@ All notable changes to this project. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `py.typed` marker, so type checkers use the annotations of the installed package (#163).
+
 ## [0.4.0] — 2026-12-24
 
 ### Added

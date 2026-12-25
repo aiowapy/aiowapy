@@ -53,6 +53,7 @@ jobs:
           checkout = pathlib.Path(os.environ["CHECKOUT"]).resolve()
           assert checkout not in package.parents, f"imported from the checkout: {package}"
           assert (package.parent / "store" / "migrations" / "0001_init.sql").is_file()
+          assert (package.parent / "py.typed").is_file()
           assert Client is not None
 
           png = render_png(encode("wheel smoke"), scale=2)
