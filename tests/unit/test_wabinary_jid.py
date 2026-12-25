@@ -93,6 +93,12 @@ def test_decode_encode_roundtrip_for_device_and_lid() -> None:
         "demo_abc@s.whatsapp.net",
         "demo_1:abc@s.whatsapp.net",
         "demo_abc:1@s.whatsapp.net",
+        "123:-3@s.whatsapp.net",
+        "123:+3@s.whatsapp.net",
+        "123: 3@s.whatsapp.net",
+        "123:1_0@s.whatsapp.net",
+        "123_1_2@s.whatsapp.net",
+        "123:\u0663@s.whatsapp.net",
     ],
 )
 def test_decode_malformed_numeric_components_returns_none(jid: str) -> None:

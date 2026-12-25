@@ -4,6 +4,14 @@ All notable changes to this project. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `jid_decode()` returns `None` for device or agent parts that are not plain ASCII digits
+  (such as `-3`, `+3` or `1_0`). Such strings were parsed as JIDs, so the binary encoder
+  could change them.
+
 ## [0.4.0] — 2026-12-24
 
 ### Added
