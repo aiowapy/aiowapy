@@ -28,6 +28,8 @@ All notable changes to this project. The format follows
 - `decode_node()` raises `DecodeError` for malformed frames that raised `RecursionError` or
   `IndexError`, took exponential time (nested interop JIDs) or inflated without a size
   limit (#217).
+- `Client.send_reaction()` now stores your own reaction, so `Client.reactions()` returns
+  it, instead of adding an empty message to the chat history (#193).
 
 ## [0.4.0] — 2026-12-24
 

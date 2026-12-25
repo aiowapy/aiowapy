@@ -94,6 +94,7 @@ from aiowapy.protocol.receipts import (
 from aiowapy.protocol.stream import NodeStream, child
 from aiowapy.protocol.transport import WhatsAppTransport
 from aiowapy.protocol.wabinary import Node
+from aiowapy.protocol.wabinary.jid import jid_decode, jid_encode
 from aiowapy.router import Router
 from aiowapy.session import (
     DEFAULT_VERSION,
@@ -899,6 +900,16 @@ class Client:
             await self._store_protocol_change(jid, parsed.protocol)
             return
         store = self._require_store()
+        if parsed.reaction is not None:
+            if self.info is not None:
+                await store.set_reaction(
+                    jid,
+                    parsed.reaction.message_id,
+                    self._reaction_sender(self.info.jid),
+                    parsed.reaction.text,
+                    timestamp=int(time.time()),
+                )
+            return
         is_group = jid.endswith("@g.us")
         if not is_group:
             await store.upsert_peer(jid, KIND_USER)
@@ -913,6 +924,18 @@ class Client:
             ),
             outgoing=True,
         )
+
+    def _reaction_sender(self, sender_jid: str) -> str:
+        """The JID a reaction is stored under.
+
+        Our own reactions belong to the account, not to one of its devices: the device
+        number is dropped, so that the phone and this client share a single row.
+        """
+        own = jid_decode(self.info.jid) if self.info else None
+        sender = jid_decode(sender_jid)
+        if own and sender and (sender.user, sender.server) == (own.user, own.server):
+            return jid_encode(own.user, own.server)
+        return sender_jid
 
     async def _store_protocol_change(self, chat_jid: str, protocol: ParsedProtocol) -> None:
         """Apply an edit or a revoke, from either side, to the message it refers to."""
@@ -1202,7 +1225,7 @@ class Client:
         await self._require_store().set_reaction(
             received.chat_jid,
             reaction.message_id,
-            sender,
+            self._reaction_sender(sender),
             reaction.text,
             timestamp=received.timestamp,
         )

@@ -1776,6 +1776,65 @@ async def test_outgoing_edit_and_revoke_of_a_message_that_is_not_stored(tmp_path
         await client.close()
 
 
+@pytest.mark.parametrize("chat", [PEER, GROUP])
+async def test_outgoing_reaction_is_stored_for_the_target_message(
+    tmp_path: Path, chat: str
+) -> None:
+    own = "491111111111@s.whatsapp.net"  # ME without the device number
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        sent = await client.send_text(chat, "hello")
+
+        await client.send_reaction(chat, sent.message_id, "\U0001f44d")
+        assert await client.reactions(chat, sent.message_id) == [(own, "\U0001f44d")]
+
+        # Reacting again replaces our reaction and leaves the ones of other people alone.
+        assert client._store is not None
+        await client._store.set_reaction(chat, sent.message_id, PEER, "\U0001f389")
+        await client.send_reaction(chat, sent.message_id, "\U0001f602")
+        assert sorted(await client.reactions(chat, sent.message_id)) == sorted(
+            [(own, "\U0001f602"), (PEER, "\U0001f389")]
+        )
+
+        await client.send_reaction(chat, sent.message_id, "")
+        assert await client.reactions(chat, sent.message_id) == [(PEER, "\U0001f389")]
+
+        history = await client.get_chat_history(chat)
+        assert [(m.message_id, m.text) for m in history] == [(sent.message_id, "hello")]
+    finally:
+        await client.close()
+
+
+async def test_own_reaction_from_another_device_shares_one_row(tmp_path: Path) -> None:
+    from aiowapy.events import ReactionEvent
+    from aiowapy.protocol.messages import encode_reaction
+
+    own = "491111111111@s.whatsapp.net"  # ME without the device number
+    client, server, credentials = await connected_client(tmp_path)
+    events: asyncio.Queue[ReactionEvent] = asyncio.Queue()
+    try:
+        client.router.on(ReactionEvent)(events.put_nowait)
+        node = await incoming_payload(
+            credentials,
+            encode_reaction(GROUP, "TARGET-1", "\U0001f44d"),
+            message_id="R-1",
+            attrs={"from": GROUP, "participant": "491111111111:2@s.whatsapp.net"},
+        )
+        server.push(node)
+        event = await asyncio.wait_for(events.get(), timeout=5)
+        chat = event.chat_jid
+        assert chat == GROUP
+        assert await client.reactions(chat, "TARGET-1") == [(own, "\U0001f44d")]
+
+        await client.send_reaction(chat, "TARGET-1", "\U0001f602")
+        assert await client.reactions(chat, "TARGET-1") == [(own, "\U0001f602")]
+
+        await client.send_reaction(chat, "TARGET-1", "")
+        assert await client.reactions(chat, "TARGET-1") == []
+    finally:
+        await client.close()
+
+
 async def test_reply_carries_a_quote(tmp_path: Path) -> None:
     from aiowapy.protocol.messages import parse_message
 
