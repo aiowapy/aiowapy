@@ -70,8 +70,9 @@ await client.edit_message(chat, message_id, "corrected text")
 await client.revoke_message(chat, message_id)
 ```
 
-Incoming edits update the stored row, incoming revokes blank its text and mark it
-delete. Both produce `EditEvent` and `RevokeEvent`.
+Edits update the stored row; revokes blank its text and media and mark it deleted. This
+applies to your own edits and revokes as well as incoming ones. Only incoming ones produce
+`EditEvent` and `RevokeEvent`.
 
 ## Message types in the stanza
 
