@@ -10,6 +10,11 @@ All notable changes to this project. The format follows
 
 - `py.typed` marker, so type checkers use the annotations of the installed package (#163).
 
+### Fixed
+
+- `SessionStore.delete_messages()` also clears the revocation markers of the chat, so
+  messages imported again afterwards keep their text and media (#195).
+
 ## [0.4.0] — 2026-12-24
 
 ### Added

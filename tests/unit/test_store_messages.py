@@ -217,6 +217,31 @@ async def test_delete_messages_clears_reactions_for_chat_only(tmp_path: Path) ->
         await reopened.close()
 
 
+async def test_delete_messages_clears_revocations_for_chat_only(store: SessionStore) -> None:
+    media = '{"url": "x"}'
+    await store.upsert_peer(CHAT, "user")
+    for chat in (CHAT, GROUP):
+        await store.save_message(chat, "SHARED", timestamp=1, text="hello", media_json=media)
+        await store.mark_message_deleted(chat, "SHARED")
+
+    await store.delete_messages(CHAT)
+    await store.delete_messages(CHAT)
+    assert not await store.is_message_deleted(CHAT, "SHARED")
+    assert await store.is_message_deleted(GROUP, "SHARED")
+
+    for chat in (CHAT, GROUP):
+        await store.save_message(chat, "SHARED", timestamp=1, text="hello", media_json=media)
+    restored = await store.get_message(CHAT, "SHARED")
+    assert restored is not None
+    assert restored["text"] == "hello"
+    assert restored["media_json"] == media
+    still_revoked = await store.get_message(GROUP, "SHARED")
+    assert still_revoked is not None
+    assert still_revoked["text"] is None
+    assert still_revoked["media_json"] is None
+    assert await store.get_peer(CHAT) is not None
+
+
 async def test_peer_survives_reopening(tmp_path: Path) -> None:
     path = tmp_path / "bot.session"
     first = SessionStore(path)
