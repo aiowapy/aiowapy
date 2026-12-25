@@ -1269,6 +1269,46 @@ async def test_send_reaction_edit_and_revoke(tmp_path: Path) -> None:
         await client.close()
 
 
+@pytest.mark.parametrize("chat", [PEER, GROUP])
+async def test_outgoing_edit_and_revoke_update_the_stored_message(
+    tmp_path: Path, chat: str
+) -> None:
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        sent = await client.send_text(chat, "helo")
+
+        await client.edit_message(chat, sent.message_id, "hello")
+        history = await client.get_chat_history(chat)
+        assert [(m.message_id, m.text) for m in history] == [(sent.message_id, "hello")]
+
+        await client.revoke_message(chat, sent.message_id)
+        history = await client.get_chat_history(chat)
+        assert [(m.message_id, m.text) for m in history] == [(sent.message_id, None)]
+
+        # Neither a late edit nor a replay of the history brings the text back.
+        await client.edit_message(chat, sent.message_id, "again")
+        await client.save_message(chat, sent.message_id, "helo", outgoing=True)
+        stored = await client.get_message(chat, sent.message_id)
+        assert stored is not None and stored.text is None
+    finally:
+        await client.close()
+
+
+async def test_outgoing_edit_and_revoke_of_a_message_that_is_not_stored(tmp_path: Path) -> None:
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        await client.edit_message(PEER, "OLD-1", "new text")
+        await client.revoke_message(PEER, "OLD-2")
+        assert await client.get_chat_history(PEER) == []
+
+        # The revoke is remembered for when the message arrives with the history.
+        await client.save_message(PEER, "OLD-2", "secret", outgoing=True)
+        stored = await client.get_message(PEER, "OLD-2")
+        assert stored is not None and stored.text is None
+    finally:
+        await client.close()
+
+
 async def test_reply_carries_a_quote(tmp_path: Path) -> None:
     from aiowapy.protocol.messages import parse_message
 

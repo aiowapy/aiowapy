@@ -65,6 +65,7 @@ from aiowapy.protocol.media import (
     MediaInfo,
 )
 from aiowapy.protocol.messages import (
+    ParsedProtocol,
     QuoteRef,
     encode_edit,
     encode_media,
@@ -860,6 +861,10 @@ class Client:
         from aiowapy.protocol.messages import parse_message
 
         parsed = parse_message(payload)
+        if parsed.protocol is not None:
+            # An edit or a revoke changes an earlier message; it is not a message itself.
+            await self._store_protocol_change(jid, parsed.protocol)
+            return
         store = self._require_store()
         is_group = jid.endswith("@g.us")
         if not is_group:
@@ -875,6 +880,14 @@ class Client:
             ),
             outgoing=True,
         )
+
+    async def _store_protocol_change(self, chat_jid: str, protocol: ParsedProtocol) -> None:
+        """Apply an edit or a revoke, from either side, to the message it refers to."""
+        store = self._require_store()
+        if protocol.kind == "revoke":
+            await store.mark_message_deleted(chat_jid, protocol.message_id)
+        elif protocol.kind == "edit" and protocol.text:
+            await store.update_message_text(chat_jid, protocol.message_id, protocol.text)
 
     @staticmethod
     def _stored_message(row: dict[str, Any]) -> StoredMessage:
@@ -1165,11 +1178,10 @@ class Client:
         protocol = received.parsed.protocol if received.parsed else None
         if protocol is None:  # pragma: no cover - guarded by the caller
             return
-        store = self._require_store()
         if protocol.kind == "history_sync":
             return
+        await self._store_protocol_change(received.chat_jid, protocol)
         if protocol.kind == "revoke":
-            await store.mark_message_deleted(received.chat_jid, protocol.message_id)
             self._emit(
                 RevokeEvent(
                     chat_jid=received.chat_jid,
@@ -1179,10 +1191,6 @@ class Client:
             )
             return
         if protocol.kind == "edit":
-            if protocol.text:
-                await store.update_message_text(
-                    received.chat_jid, protocol.message_id, protocol.text
-                )
             self._emit(
                 EditEvent(
                     chat_jid=received.chat_jid,
