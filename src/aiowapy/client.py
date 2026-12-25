@@ -754,7 +754,9 @@ class Client:
         outgoing: bool = False,
     ) -> None:
         """Record a message in the session file (useful for history imported from elsewhere)."""
-        await self._require_store().save_message(
+        store = self._require_store()
+        await store.upsert_peer(chat_jid, KIND_GROUP if chat_jid.endswith("@g.us") else KIND_USER)
+        await store.save_message(
             chat_jid,
             message_id,
             sender_jid=sender_jid,

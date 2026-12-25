@@ -468,6 +468,50 @@ async def test_get_chat_includes_message_stats_for_one_peer(tmp_path: Path) -> N
         await client.close()
 
 
+async def test_save_message_creates_chat_peer(tmp_path: Path) -> None:
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        user = "494444444444@s.whatsapp.net"
+        group = "120363000000000002@g.us"
+        await client.save_message(user, "M1", "hello", timestamp=50)
+        await client.save_message(group, "M2", "team", timestamp=60)
+
+        peer = await client.get_chat(user)
+        assert peer is not None
+        assert peer.kind == "user"
+        assert peer.total_messages == 1 and peer.last_message_at == 50
+        chat = await client.get_chat(group)
+        assert chat is not None
+        assert chat.kind == "group"
+        assert chat.total_messages == 1 and chat.last_message_at == 60
+        listed = {item.jid: item for item in await client.get_chats()}
+        assert peer == listed[user]
+        assert chat == listed[group]
+    finally:
+        await client.close()
+
+
+async def test_save_message_preserves_existing_peer_names(tmp_path: Path) -> None:
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        store = client._require_store()
+        await store.upsert_peer(PEER, "user", contact_name="Alice", phone="492222222222")
+        await store.upsert_peer(GROUP, "group", subject="Team")
+        await client.save_message(PEER, "M1", "hi", timestamp=10)
+        await client.save_message(GROUP, "M2", "hello", timestamp=20)
+
+        peer = await client.get_chat(PEER)
+        assert peer is not None
+        assert peer.kind == "user"
+        assert peer.contact_name == "Alice" and peer.phone == "492222222222"
+        group = await client.get_chat(GROUP)
+        assert group is not None
+        assert group.kind == "group"
+        assert group.subject == "Team"
+    finally:
+        await client.close()
+
+
 async def test_contact_names_and_user_listing(tmp_path: Path) -> None:
     client, server, credentials = await connected_client(tmp_path)
     received: asyncio.Queue[MessageEvent] = asyncio.Queue()
