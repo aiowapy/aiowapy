@@ -103,6 +103,18 @@ async def test_messages_support_paging_and_limit(store: SessionStore) -> None:
     assert [row["message_id"] for row in page] == ["M2", "M1"]
 
 
+async def test_message_and_chat_limits_reject_negative_values(store: SessionStore) -> None:
+    await store.save_message(CHAT, "M1", timestamp=10, text="hi")
+
+    assert await store.get_messages(CHAT, limit=0) == []
+    assert await store.list_chats(limit=0) == []
+
+    with pytest.raises(ValueError, match="limit"):
+        await store.get_messages(CHAT, limit=-1)
+    with pytest.raises(ValueError, match="limit"):
+        await store.list_chats(limit=-1)
+
+
 async def test_messages_page_losslessly_across_tied_timestamps(store: SessionStore) -> None:
     await store.save_message(CHAT, "A", timestamp=100, text="1")
     await store.save_message(CHAT, "B", timestamp=100, text="2")

@@ -507,6 +507,8 @@ class SessionStore:
         before_message_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Newest first; `before_timestamp` and optional `before_message_id` walk older rows."""
+        if limit < 0:
+            raise ValueError("limit must not be negative")
         if before_message_id is not None and before_timestamp is None:
             raise ValueError("before_message_id requires before_timestamp")
         query = "SELECT * FROM messages WHERE chat_jid = ?"
@@ -536,6 +538,8 @@ class SessionStore:
 
     async def list_chats(self, *, limit: int = 100) -> list[dict[str, Any]]:
         """Peers with message statistics, newest conversation first."""
+        if limit < 0:
+            raise ValueError("limit must not be negative")
         async with self._tx(write=False) as conn:
             cursor = await conn.execute(
                 _CHAT_SELECT

@@ -517,6 +517,21 @@ async def test_user_and_group_listings_are_bounded(tmp_path: Path) -> None:
         await client.close()
 
 
+async def test_chat_history_and_chats_reject_negative_limits(tmp_path: Path) -> None:
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        await client.save_message(PEER, "M1", "hi")
+        assert await client.get_chat_history(PEER, limit=0) == []
+        assert await client.get_chats(limit=0) == []
+
+        with pytest.raises(ValueError, match="limit"):
+            await client.get_chat_history(PEER, limit=-1)
+        with pytest.raises(ValueError, match="limit"):
+            await client.get_chats(limit=-1)
+    finally:
+        await client.close()
+
+
 async def test_history_paging(tmp_path: Path) -> None:
     client, _server, _credentials = await connected_client(tmp_path)
     try:
