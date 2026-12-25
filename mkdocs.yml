@@ -53,6 +53,7 @@ nav:
   - Media: media.md
   - Groups: groups.md
   - Receiving: receiving.md
+  - Migrating to 0.4.0: migration.md
   - Storage and history: storage.md
   - Presence: presence.md
   - App state: appstate.md

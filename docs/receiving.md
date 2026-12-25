@@ -96,6 +96,8 @@ Handlers are evaluated in registration order:
 - **All other events (fan-out):** every matching handler runs in registration order, and
   `dispatch()` returns the total number of handlers called.
 
+Upgrading from 0.3? See [Migrating to 0.4.0](migration.md).
+
 ## Offline routing
 
 Try the [standalone offline example][offline-routing].
