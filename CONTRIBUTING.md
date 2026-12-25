@@ -23,7 +23,7 @@ uv run mypy src
 uv run pytest
 ```
 
-All four must pass. CI runs the same commands on 3.11, 3.12 and 3.13; a patch that only
+All four must pass. CI runs the same commands on 3.11, 3.12, 3.13 and 3.14; a patch that only
 passes locally usually means a version-specific assumption.
 
 ## Layout
