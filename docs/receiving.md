@@ -67,19 +67,22 @@ Available: `F.text` (`.contains`, `.startswith`, `.endswith`, `.equals`, `.regex
 ### Several chats or senders
 
 `F.chat_in` and `F.sender_in` match a message when its `chat_jid` or `sender_jid` is one
-of the JIDs you pass:
+of the JIDs you pass. You can pass individual JIDs, a flat iterable such as a list, or
+both:
 
 ```python
 ADMINS = ["15550000001@s.whatsapp.net", "15550000002@s.whatsapp.net"]
 
-@client.router.message(F.chat_in("1203630@g.us", "1203631@g.us") & F.sender_in(*ADMINS))
+@client.router.message(F.chat_in(["1203630@g.us", "1203631@g.us"]) & F.sender_in(ADMINS))
 async def admin_command(event: MessageEvent) -> None: ...
 ```
 
 JIDs are compared as whole strings, so list both forms of a user who may appear as
-`@s.whatsapp.net` or `@lid`. Passing no JID or an empty string raises `ValueError` when
-the filter is built. Both match only `MessageEvent`, while `F.chat` and `F.sender` also
-match other events that carry the field, such as `ReceiptEvent`.
+`@s.whatsapp.net` or `@lid`. Passing no JID, an empty collection or an empty string
+raises `ValueError` when the filter is built. Non-string entries and nested collections
+raise `TypeError`; pass a flat iterable of strings instead. Both filters match only
+`MessageEvent`, while `F.chat` and `F.sender` also match other events that carry the
+field, such as `ReceiptEvent`.
 
 ## Dispatch order
 

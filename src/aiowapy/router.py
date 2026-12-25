@@ -3,7 +3,7 @@ from __future__ import annotations
 import inspect
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 from aiowapy.enums import MediaTypeLike
@@ -146,18 +146,40 @@ class _ChatDomainFilter(Filter):
         return isinstance(chat_jid, str) and any(chat_jid.endswith(d) for d in self._domains)
 
 
+def _normalize_jids(values: tuple[str | Iterable[str], ...]) -> tuple[str, ...]:
+    flat: list[str] = []
+    for value in values:
+        if isinstance(value, str):
+            flat.append(value)
+            continue
+        if isinstance(value, (bytes, bytearray)) or not isinstance(value, Iterable):
+            raise TypeError("JIDs must be strings or iterables of strings")
+        for item in value:
+            if isinstance(item, Iterable) and not isinstance(item, (str, bytes, bytearray)):
+                raise TypeError("nested JID collections are not supported; pass a flat iterable")
+            if not isinstance(item, str):
+                raise TypeError("JIDs must be strings")
+            flat.append(item)
+    if not flat:
+        raise ValueError("at least one JID is required")
+    if "" in flat:
+        raise ValueError("JIDs must not be empty")
+    return tuple(flat)
+
+
 class _JidInFilter(Filter):
     """Matches one MessageEvent JID field against a fixed set of exact JIDs."""
 
-    def __init__(self, name: str, jids: tuple[str, ...]) -> None:
-        if not jids:
+    def __init__(self, name: str, jids: Iterable[str]) -> None:
+        items = tuple(jids)
+        if not items:
             raise ValueError("at least one JID is required")
-        if not all(isinstance(jid, str) for jid in jids):
-            raise TypeError("JIDs must be strings; unpack a collection with *")
-        if "" in jids:
+        if not all(isinstance(jid, str) for jid in items):
+            raise TypeError("JIDs must be strings")
+        if "" in items:
             raise ValueError("JIDs must not be empty")
         self._name = name
-        self._jids = frozenset(jids)
+        self._jids = frozenset(items)
 
     def __call__(self, event: AnyEvent) -> bool:
         return isinstance(event, MessageEvent) and getattr(event, self._name) in self._jids
@@ -194,26 +216,30 @@ class F:
         return _Field("chat_jid", jid)
 
     @staticmethod
-    def chat_in(*jids: str) -> Filter:
+    def chat_in(*jids: str | Iterable[str]) -> Filter:
         """Match a message whose ``chat_jid`` is exactly one of ``jids``.
 
+        Accepts individual JIDs or flat iterables of JIDs (list, tuple, set, ...).
         Unlike ``F.chat``, it matches no other event type. Raises ``ValueError``
-        when no JID is given or one is empty.
+        when no JID is given or one is empty, and ``TypeError`` for non-strings or
+        nested collections.
         """
-        return _JidInFilter("chat_jid", jids)
+        return _JidInFilter("chat_jid", _normalize_jids(jids))
 
     @staticmethod
     def sender(jid: str) -> Filter:
         return _Field("sender_jid", jid)
 
     @staticmethod
-    def sender_in(*jids: str) -> Filter:
+    def sender_in(*jids: str | Iterable[str]) -> Filter:
         """Match a message whose ``sender_jid`` is exactly one of ``jids``.
 
+        Accepts individual JIDs or flat iterables of JIDs (list, tuple, set, ...).
         Unlike ``F.sender``, it matches no other event type. Raises ``ValueError``
-        when no JID is given or one is empty.
+        when no JID is given or one is empty, and ``TypeError`` for non-strings or
+        nested collections.
         """
-        return _JidInFilter("sender_jid", jids)
+        return _JidInFilter("sender_jid", _normalize_jids(jids))
 
     @staticmethod
     def message_id(message_id: str) -> Filter:
