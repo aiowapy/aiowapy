@@ -395,6 +395,9 @@ class Client:
             finally:
                 self._ready.clear()
                 self._stream = None
+                if self.info is not None:
+                    # The login was accepted, so this drop starts a new outage.
+                    delay = self._reconnect_delay
                 self.info = None
                 if self._last_error is not None:
                     reason = self._last_error

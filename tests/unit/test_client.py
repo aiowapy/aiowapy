@@ -1071,6 +1071,34 @@ async def test_reconnect_delay_doubles_up_to_the_maximum(
         await client.close()
 
 
+async def test_reconnect_delay_restarts_after_a_successful_connection(
+    tmp_path: Path, backoff: list[float]
+) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    first, second, third = accepting_server(), accepting_server(), accepting_server()
+    servers = iter([RefusingServer(), RefusingServer(), first, RefusingServer(), second, third])
+    client = Client(path, transport_factory=lambda: next(servers))
+    connects: asyncio.Queue[ConnectedEvent] = asyncio.Queue()
+    client.router.on(ConnectedEvent)(connects.put_nowait)
+    try:
+        await asyncio.wait_for(client.connect(), timeout=5)
+        await asyncio.wait_for(connects.get(), timeout=5)
+        assert backoff == [1.0, 2.0]
+
+        backoff.clear()
+        first.inbox.put_nowait(None)  # drop the connection
+        await asyncio.wait_for(connects.get(), timeout=5)
+        assert backoff == [1.0, 2.0]
+
+        backoff.clear()
+        second.inbox.put_nowait(None)
+        await asyncio.wait_for(connects.get(), timeout=5)
+        assert backoff == [1.0]
+    finally:
+        await client.close()
+
+
 async def test_reconnect_disabled_stops_after_a_dropped_connection(
     tmp_path: Path, backoff: list[float]
 ) -> None:

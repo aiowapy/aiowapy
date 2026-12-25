@@ -128,7 +128,8 @@ async def echo(event: MessageEvent) -> None:
 - **Reconnect** is automatic by default (`reconnect=True`): dropped sockets, keepalive
   timeouts, and `stream:error 515` restarts are retried with exponential backoff starting
   at `reconnect_delay=1.0` seconds and doubling after each attempt up to
-  `max_reconnect_delay=30.0` seconds. Both delay parameters are in seconds.
+  `max_reconnect_delay=30.0` seconds. An accepted login resets the delay to
+  `reconnect_delay`. Both delay parameters are in seconds.
 
   If you run the bot under your own process supervisor (such as `systemd` or a container
   orchestrator), disable built-in retries with `reconnect=False` so a dropped socket
