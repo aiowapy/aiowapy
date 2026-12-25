@@ -332,7 +332,11 @@ class Client:
         await self._done.wait()
 
     async def close(self) -> None:
-        """Stop serving and release the session file."""
+        """Stop serving and release the session file.
+
+        Safe to call more than once and from an event handler. A pending `connect()`
+        raises `ClientError`, and closing does not dispatch `DisconnectedEvent`.
+        """
         self._closed = True
         stream = self._stream
         if stream is not None:
@@ -401,6 +405,8 @@ class Client:
                 if self._last_error is not None:
                     reason = self._last_error
                     self._last_error = None
+            if self._closed:
+                break
             await self.router.dispatch(DisconnectedEvent(reason=reason))
             if self._closed or self._stop_reconnect or not self._reconnect:
                 break
@@ -443,6 +449,8 @@ class Client:
         self._keepalive = asyncio.create_task(self._keepalive_loop(stream), name="wapy-keepalive")
         self._ready.set()
         await self.router.dispatch(ConnectedEvent(jid=self.info.jid, lid=state.lid))
+        if self._closed:  # a handler called close(), which already stopped the helpers
+            return
         try:
             await self._announce_presence()
             await stream.wait_closed()

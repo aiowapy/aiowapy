@@ -960,6 +960,32 @@ async def test_close_while_connecting_fails_the_pending_connect(tmp_path: Path) 
     assert await client_tasks() == []
 
 
+@pytest.mark.usefixtures("loop_errors")
+async def test_close_from_a_connected_handler_is_not_a_failure(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    server = CountingServer()
+    client = Client(path, transport_factory=lambda: server)
+    connect_returned = asyncio.Event()
+    disconnects: list[DisconnectedEvent] = []
+    client.router.on(DisconnectedEvent)(disconnects.append)
+
+    @client.router.on(ConnectedEvent)
+    async def close(_event: ConnectedEvent) -> None:
+        await connect_returned.wait()
+        await client.close()
+
+    await asyncio.wait_for(client.connect(), timeout=5)
+    connect_returned.set()
+    await asyncio.wait_for(client._done.wait(), timeout=5)
+    assert await client_tasks() == []
+    assert disconnects == []
+    assert server.close_calls == 1
+    assert [record for record in caplog.records if record.levelname == "ERROR"] == []
+
+
 async def test_send_text_to_a_group_uses_sender_keys(tmp_path: Path) -> None:
     client, server, _credentials = await connected_client(tmp_path)
     try:
