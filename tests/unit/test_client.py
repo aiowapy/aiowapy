@@ -1350,6 +1350,35 @@ async def test_outgoing_edit_and_revoke_of_a_message_that_is_not_stored(tmp_path
         await client.close()
 
 
+@pytest.mark.parametrize("chat", [PEER, GROUP])
+async def test_outgoing_reaction_is_stored_for_the_target_message(
+    tmp_path: Path, chat: str
+) -> None:
+    own = "491111111111@s.whatsapp.net"  # ME without the device number
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        sent = await client.send_text(chat, "hello")
+
+        await client.send_reaction(chat, sent.message_id, "\U0001f44d")
+        assert await client.reactions(chat, sent.message_id) == [(own, "\U0001f44d")]
+
+        # Reacting again replaces our reaction and leaves the ones of other people alone.
+        assert client._store is not None
+        await client._store.set_reaction(chat, sent.message_id, PEER, "\U0001f389")
+        await client.send_reaction(chat, sent.message_id, "\U0001f602")
+        assert sorted(await client.reactions(chat, sent.message_id)) == sorted(
+            [(own, "\U0001f602"), (PEER, "\U0001f389")]
+        )
+
+        await client.send_reaction(chat, sent.message_id, "")
+        assert await client.reactions(chat, sent.message_id) == [(PEER, "\U0001f389")]
+
+        history = await client.get_chat_history(chat)
+        assert [(m.message_id, m.text) for m in history] == [(sent.message_id, "hello")]
+    finally:
+        await client.close()
+
+
 async def test_reply_carries_a_quote(tmp_path: Path) -> None:
     from aiowapy.protocol.messages import parse_message
 

@@ -94,6 +94,7 @@ from aiowapy.protocol.receipts import (
 from aiowapy.protocol.stream import NodeStream, child
 from aiowapy.protocol.transport import WhatsAppTransport
 from aiowapy.protocol.wabinary import Node
+from aiowapy.protocol.wabinary.jid import jid_decode, jid_encode
 from aiowapy.router import Router
 from aiowapy.session import (
     DEFAULT_VERSION,
@@ -866,6 +867,19 @@ class Client:
             await self._store_protocol_change(jid, parsed.protocol)
             return
         store = self._require_store()
+        if parsed.reaction is not None:
+            own = jid_decode(self.info.jid) if self.info else None
+            if own is not None:
+                # A reaction belongs to the account, not to this device: use the same JID
+                # as for a reaction made on the phone, so that there is only ever one.
+                await store.set_reaction(
+                    jid,
+                    parsed.reaction.message_id,
+                    jid_encode(own.user, own.server),
+                    parsed.reaction.text,
+                    timestamp=int(time.time()),
+                )
+            return
         is_group = jid.endswith("@g.us")
         if not is_group:
             await store.upsert_peer(jid, KIND_USER)
