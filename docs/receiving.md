@@ -212,6 +212,65 @@ async def on_history(event: HistorySyncEvent) -> None:
 Do not send automated replies for imported history messages. See
 [Storage and history](storage.md#history-sync) for the session schema and chunk table details.
 
+## Parsing commands
+
+`parse_command(text, prefixes=("/",))` splits a message such as `/echo hello` into its
+parts. It returns a `CommandObject`, or `None` when the text is not a command.
+
+```python
+from aiowapy.filters import parse_command
+
+parse_command("/start")       # CommandObject(prefix='/', command='start', args=None)
+parse_command("/echo hello")  # CommandObject(prefix='/', command='echo', args='hello')
+parse_command("hello")        # None
+```
+
+| Field | Value |
+|---|---|
+| `prefix` | the prefix that matched, such as `/` |
+| `command` | the name after the prefix, up to the first whitespace; case is kept |
+| `args` | the rest without surrounding whitespace, or `None` if there is none |
+
+The result is `None` when:
+
+- `text` is `None` or empty;
+- the text does not start with one of the prefixes (`hello`, or ` /start` with a leading
+  space);
+- no command name follows the prefix directly (`/` or `/ start`).
+
+Pass `prefixes` to choose your own. They replace the default, so include `/` if you still
+want it. When several prefixes match, the longest one wins:
+
+```python
+parse_command("!ban 42", prefixes=("!", "!!"))   # CommandObject(prefix='!', command='ban', args='42')
+parse_command("!!ban 42", prefixes=("!", "!!"))  # CommandObject(prefix='!!', command='ban', args='42')
+parse_command("/start", prefixes=("!",))         # None
+```
+
+`prefixes` must be a collection such as a tuple: a single string raises `TypeError`, and
+an empty prefix raises `ValueError`.
+
+The parser is standalone. It does not register anything with the router or change handler
+signatures: handlers still receive only the event. Call it in a filter and again in the
+handler:
+
+```python
+from aiowapy import F, MessageEvent
+from aiowapy.filters import parse_command
+
+def is_echo(event: MessageEvent) -> bool:
+    parsed = parse_command(event.text)
+    return parsed is not None and parsed.command == "echo"
+
+@client.router.message(F.incoming & F.custom(is_echo))
+async def echo(event: MessageEvent) -> None:
+    parsed = parse_command(event.text)
+    if parsed is None or parsed.args is None:
+        await event.answer("Usage: /echo <text>")
+    else:
+        await event.answer(parsed.args)
+```
+
 ## Offline commands
 
 [`examples/offline_commands.py`][offline-commands] combines `parse_command()` with router
