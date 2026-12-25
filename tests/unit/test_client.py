@@ -944,6 +944,22 @@ async def test_close_from_a_disconnected_handler_stops_reconnecting(tmp_path: Pa
     assert server.close_calls == 1
 
 
+@pytest.mark.usefixtures("loop_errors")
+async def test_close_while_connecting_fails_the_pending_connect(tmp_path: Path) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    server = CountingServer(accept=False)
+    client = Client(path, transport_factory=lambda: server)
+    connecting = asyncio.create_task(client.connect())
+    await asyncio.wait_for(server.reached.wait(), timeout=5)
+    await client.close()
+    with pytest.raises(ClientError, match="closed while connecting"):
+        await asyncio.wait_for(connecting, timeout=5)
+    await client.close()
+    assert server.close_calls == 1
+    assert await client_tasks() == []
+
+
 async def test_send_text_to_a_group_uses_sender_keys(tmp_path: Path) -> None:
     client, server, _credentials = await connected_client(tmp_path)
     try:

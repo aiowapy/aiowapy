@@ -305,11 +305,10 @@ class Client:
         self._closed = False
         self._stop_reconnect = False
         self._done.clear()
-        self._runner = asyncio.create_task(self._connection_loop(), name="wapy-connect")
+        runner = asyncio.create_task(self._connection_loop(), name="wapy-connect")
+        self._runner = runner
         ready = asyncio.create_task(self._ready.wait(), name="wapy-ready")
-        done, _pending = await asyncio.wait(
-            {ready, self._runner}, return_when=asyncio.FIRST_COMPLETED
-        )
+        done, _pending = await asyncio.wait({ready, runner}, return_when=asyncio.FIRST_COMPLETED)
         if ready in done:
             ready.cancel()
             info = self.info
@@ -317,7 +316,10 @@ class Client:
                 raise ClientError("connected without client info")
             return info
         ready.cancel()
-        error = self._runner.exception() if self._runner.done() else None
+        if runner.cancelled():
+            # close() stopped the attempt and releases the session file itself.
+            raise ClientError("the client was closed while connecting")
+        error = runner.exception()
         await self._shutdown()
         if isinstance(error, SessionError):
             raise error
