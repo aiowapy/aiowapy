@@ -21,7 +21,7 @@ All notable changes to this project. The format follows
   and search continues; once a matching handler is selected, a handler failure is
   reported without invoking later handlers. Register specific message handlers before
   catch-all handlers. Non-message events keep fan-out dispatch to every matching
-  handler.
+  handler. See [Migrating to 0.4.0](docs/migration.md).
 
 ### Fixed
 
