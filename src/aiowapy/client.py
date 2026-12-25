@@ -958,8 +958,7 @@ class Client:
                 wait_for_message=wait_for_message,
             )
         self._remember(result.message_id, jid, payload)
-        with contextlib.suppress(Exception):
-            await self._record_outgoing(jid, result.message_id, payload)
+        await self._record_outgoing_best_effort(jid, result.message_id, payload)
         return result
 
     async def _send_with_outbox(
@@ -967,9 +966,21 @@ class Client:
     ) -> SendResult:
         result = await messenger.send_payload(jid, payload, wait_for_message=wait_for_message)
         self._remember(result.message_id, jid, payload)
-        with contextlib.suppress(Exception):
-            await self._record_outgoing(jid, result.message_id, payload)
+        await self._record_outgoing_best_effort(jid, result.message_id, payload)
         return result
+
+    async def _record_outgoing_best_effort(self, jid: str, message_id: str, payload: bytes) -> None:
+        # The message is already on the wire, so a local history failure must not fail the send.
+        # Log only identifiers and the exception type: never the message body or credentials.
+        try:
+            await self._record_outgoing(jid, message_id, payload)
+        except Exception as exc:
+            logger.warning(
+                "could not record outgoing message %s to %s: %s",
+                message_id,
+                jid,
+                type(exc).__name__,
+            )
 
     def _remember(self, message_id: str, jid: str, payload: bytes) -> None:
         self._outbox[message_id] = OutgoingMessage(chat_jid=jid, payload=payload)

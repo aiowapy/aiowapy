@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -645,6 +646,46 @@ async def test_send_text_encrypts_for_every_device(tmp_path: Path) -> None:
         assert enc.attrs["type"] == "pkmsg"
         assert participants.content[0].attrs["jid"] == PEER_DEVICE  # type: ignore[index,union-attr]
         assert messages[0].attrs["phash"].startswith("2:")
+    finally:
+        await client.close()
+
+
+@pytest.mark.parametrize(
+    "chat_jid, path",
+    [(PEER, "private"), (GROUP, "group"), (PEER, "outbox")],
+    ids=["deliver-private", "deliver-group", "send-with-outbox"],
+)
+async def test_failed_local_history_write_is_logged_and_send_still_returns(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    chat_jid: str,
+    path: str,
+) -> None:
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        store = client._require_store()
+
+        async def failing_save(*_args: object, **_kwargs: object) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(store, "save_message", failing_save)
+        with caplog.at_level(logging.WARNING, logger="aiowapy"):
+            if path == "outbox":
+                result = await client._send_with_outbox(
+                    client._require_messenger(),
+                    chat_jid,
+                    encode_text("secret ping"),
+                    wait_for_message=True,
+                )
+            else:
+                result = await client.send_text(chat_jid, "secret ping")
+        assert result.acked is True
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert warnings, "expected a warning about the outgoing message that was not recorded"
+        logged = warnings[0].getMessage()
+        assert result.message_id in logged and chat_jid in logged
+        assert "secret ping" not in logged and "disk full" not in logged
     finally:
         await client.close()
 
