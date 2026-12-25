@@ -13,6 +13,7 @@ from aiowapy import Client, ClientError, MessageEvent
 from aiowapy.messaging.messenger import SendResult
 from aiowapy.messaging.receiving import ReceivedMessage
 from aiowapy.protocol.messages import ParsedMessage
+from aiowapy.protocol.receipts import RECEIPT_DELIVERY, RECEIPT_READ
 from aiowapy.protocol.wabinary import Node
 
 GROUP_JID = "120363000000000001@g.us"
@@ -72,6 +73,11 @@ class RecordingClient:
         if self.fail_with is not None:
             raise self.fail_with
         return SendResult(message_id="out-react-1", sent=(chat_jid,), failed=(), acked=False)
+
+    async def mark_read(self, event: MessageEvent, *, receipt_type: str = RECEIPT_READ) -> None:
+        self.calls.append(("mark_read", {"event": event, "receipt_type": receipt_type}))
+        if self.fail_with is not None:
+            raise self.fail_with
 
 
 def test_events_package_preserves_imports_and_dataclass_properties() -> None:
@@ -226,6 +232,26 @@ async def test_group_message_targets_chat_jid_not_sender_jid() -> None:
     ]
 
 
+async def test_mark_read_passes_the_event_to_its_client() -> None:
+    client = RecordingClient()
+    event = MessageEvent(
+        chat_jid=GROUP_JID,
+        sender_jid=SENDER_JID,
+        message_id="grp-99",
+        text="hello team",
+        _client=client,
+    )
+
+    await event.mark_read()
+    await event.mark_read(receipt_type=RECEIPT_DELIVERY)
+
+    assert [(name, call["receipt_type"]) for name, call in client.calls] == [
+        ("mark_read", "read"),
+        ("mark_read", "delivery"),
+    ]
+    assert all(call["event"] is event for _, call in client.calls)
+
+
 async def test_unbound_event_raises_clear_error() -> None:
     event = MessageEvent(chat_jid=USER_JID, sender_jid=USER_JID, message_id="m1", text="hi")
 
@@ -235,6 +261,8 @@ async def test_unbound_event_raises_clear_error() -> None:
         await event.reply("hi")
     with pytest.raises(RuntimeError, match="not bound to a client"):
         await event.react("👍")
+    with pytest.raises(RuntimeError, match="not bound to a client"):
+        await event.mark_read()
 
 
 async def test_errors_from_client_propagate() -> None:
@@ -253,6 +281,8 @@ async def test_errors_from_client_propagate() -> None:
         await event.reply("hi")
     with pytest.raises(ClientError, match="disconnected"):
         await event.react("🔥")
+    with pytest.raises(ClientError, match="disconnected"):
+        await event.mark_read()
 
 
 async def test_two_independent_clients_bind_per_event(

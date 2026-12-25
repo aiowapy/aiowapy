@@ -723,6 +723,36 @@ async def test_mark_read_sends_a_receipt(tmp_path: Path) -> None:
         await client.close()
 
 
+async def test_event_mark_read_sends_a_receipt(tmp_path: Path) -> None:
+    client, server, credentials = await connected_client(tmp_path, auto_receipts=False)
+    received: asyncio.Queue[MessageEvent] = asyncio.Queue()
+    try:
+        client.router.message()(received.put_nowait)
+        server.push(
+            incoming_text(
+                credentials.account,
+                "hi",
+                peer_identity=credentials.peer_identity,
+                one_time=credentials.one_time,
+                one_time_id=5,
+            )
+        )
+        event = await asyncio.wait_for(received.get(), timeout=5)
+        assert server.nodes("receipt") == []
+        assert event.raw is not None
+
+        await event.mark_read()
+        await event.mark_read(receipt_type="delivery")
+
+        expected = {"id": event.message_id, "to": event.raw.attrs["from"]}
+        assert [node.attrs for node in server.nodes("receipt")] == [
+            {**expected, "type": "read"},
+            {**expected, "type": "delivery"},
+        ]
+    finally:
+        await client.close()
+
+
 async def test_presence_and_typing_helpers(tmp_path: Path) -> None:
     client, server, _credentials = await connected_client(tmp_path)
     try:

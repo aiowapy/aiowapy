@@ -128,6 +128,19 @@ await client.mark_read(event)                # receipt type="read"
 await client.mark_read(event, receipt_type="delivery")
 ```
 
+An event the client dispatched knows its client, so a handler can call the shortcut
+instead. It sends the same receipt:
+
+```python
+await event.mark_read()
+await event.mark_read(receipt_type="delivery")
+```
+
+Like `event.reply()`, it raises `RuntimeError` on an event you built yourself without a
+client. To change the chat's read marker rather than send a receipt, use
+`client.mark_chat_read()`: see
+[`mark_read` vs `mark_chat_read`](appstate.md#read-markers-mark_read-vs-mark_chat_read).
+
 ### Receipts for your messages
 
 When a recipient's device answers a message you sent, the client dispatches a
