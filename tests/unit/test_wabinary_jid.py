@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pytest
 
+from aiowapy.protocol.wabinary.decode import decode_node
+from aiowapy.protocol.wabinary.encode import encode_node
 from aiowapy.protocol.wabinary.jid import (
     WA_DOMAIN_HOSTED,
     WA_DOMAIN_HOSTED_LID,
@@ -11,6 +13,7 @@ from aiowapy.protocol.wabinary.jid import (
     jid_encode,
     server_from_domain_type,
 )
+from aiowapy.protocol.wabinary.node import Node
 
 
 def test_decode_plain_jid() -> None:
@@ -86,17 +89,29 @@ def test_decode_encode_roundtrip_for_device_and_lid() -> None:
         assert rebuilt == original
 
 
-@pytest.mark.parametrize(
-    "jid",
-    [
-        "demo:abc@s.whatsapp.net",
-        "demo_abc@s.whatsapp.net",
-        "demo_1:abc@s.whatsapp.net",
-        "demo_abc:1@s.whatsapp.net",
-    ],
-)
+MALFORMED_JIDS = [
+    "demo:abc@s.whatsapp.net",
+    "demo_abc@s.whatsapp.net",
+    "demo_1:abc@s.whatsapp.net",
+    "demo_abc:1@s.whatsapp.net",
+    "123:-3@s.whatsapp.net",
+    "123:+3@s.whatsapp.net",
+    "123: 3@s.whatsapp.net",
+    "123:1_0@s.whatsapp.net",
+    "123_1_2@s.whatsapp.net",
+    "123:\u0663@s.whatsapp.net",
+]
+
+
+@pytest.mark.parametrize("jid", MALFORMED_JIDS)
 def test_decode_malformed_numeric_components_returns_none(jid: str) -> None:
     assert jid_decode(jid) is None
+
+
+@pytest.mark.parametrize("jid", MALFORMED_JIDS)
+def test_malformed_jid_survives_the_node_codec(jid: str) -> None:
+    node = Node(tag="message", attrs={"to": jid})
+    assert decode_node(encode_node(node)) == node
 
 
 def test_decode_valid_agent_and_device() -> None:
