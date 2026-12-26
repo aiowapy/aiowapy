@@ -103,6 +103,18 @@ async def test_messages_support_paging_and_limit(store: SessionStore) -> None:
     assert [row["message_id"] for row in page] == ["M2", "M1"]
 
 
+async def test_message_and_chat_limits_reject_negative_values(store: SessionStore) -> None:
+    await store.save_message(CHAT, "M1", timestamp=10, text="hi")
+
+    assert await store.get_messages(CHAT, limit=0) == []
+    assert await store.list_chats(limit=0) == []
+
+    with pytest.raises(ValueError, match="limit"):
+        await store.get_messages(CHAT, limit=-1)
+    with pytest.raises(ValueError, match="limit"):
+        await store.list_chats(limit=-1)
+
+
 async def test_messages_page_losslessly_across_tied_timestamps(store: SessionStore) -> None:
     await store.save_message(CHAT, "A", timestamp=100, text="1")
     await store.save_message(CHAT, "B", timestamp=100, text="2")
@@ -215,6 +227,31 @@ async def test_delete_messages_clears_reactions_for_chat_only(tmp_path: Path) ->
         assert group_reactions[0]["text"] == "\u2764\ufe0f"
     finally:
         await reopened.close()
+
+
+async def test_delete_messages_clears_revocations_for_chat_only(store: SessionStore) -> None:
+    media = '{"url": "x"}'
+    await store.upsert_peer(CHAT, "user")
+    for chat in (CHAT, GROUP):
+        await store.save_message(chat, "SHARED", timestamp=1, text="hello", media_json=media)
+        await store.mark_message_deleted(chat, "SHARED")
+
+    await store.delete_messages(CHAT)
+    await store.delete_messages(CHAT)
+    assert not await store.is_message_deleted(CHAT, "SHARED")
+    assert await store.is_message_deleted(GROUP, "SHARED")
+
+    for chat in (CHAT, GROUP):
+        await store.save_message(chat, "SHARED", timestamp=1, text="hello", media_json=media)
+    restored = await store.get_message(CHAT, "SHARED")
+    assert restored is not None
+    assert restored["text"] == "hello"
+    assert restored["media_json"] == media
+    still_revoked = await store.get_message(GROUP, "SHARED")
+    assert still_revoked is not None
+    assert still_revoked["text"] is None
+    assert still_revoked["media_json"] is None
+    assert await store.get_peer(CHAT) is not None
 
 
 async def test_peer_survives_reopening(tmp_path: Path) -> None:

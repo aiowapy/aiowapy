@@ -65,6 +65,7 @@ from aiowapy.protocol.media import (
     MediaInfo,
 )
 from aiowapy.protocol.messages import (
+    ParsedProtocol,
     QuoteRef,
     encode_edit,
     encode_media,
@@ -754,7 +755,9 @@ class Client:
         outgoing: bool = False,
     ) -> None:
         """Record a message in the session file (useful for history imported from elsewhere)."""
-        await self._require_store().save_message(
+        store = self._require_store()
+        await store.upsert_peer(chat_jid, KIND_GROUP if chat_jid.endswith("@g.us") else KIND_USER)
+        await store.save_message(
             chat_jid,
             message_id,
             sender_jid=sender_jid,
@@ -858,6 +861,10 @@ class Client:
         from aiowapy.protocol.messages import parse_message
 
         parsed = parse_message(payload)
+        if parsed.protocol is not None:
+            # An edit or a revoke changes an earlier message; it is not a message itself.
+            await self._store_protocol_change(jid, parsed.protocol)
+            return
         store = self._require_store()
         is_group = jid.endswith("@g.us")
         if not is_group:
@@ -873,6 +880,14 @@ class Client:
             ),
             outgoing=True,
         )
+
+    async def _store_protocol_change(self, chat_jid: str, protocol: ParsedProtocol) -> None:
+        """Apply an edit or a revoke, from either side, to the message it refers to."""
+        store = self._require_store()
+        if protocol.kind == "revoke":
+            await store.mark_message_deleted(chat_jid, protocol.message_id)
+        elif protocol.kind == "edit" and protocol.text:
+            await store.update_message_text(chat_jid, protocol.message_id, protocol.text)
 
     @staticmethod
     def _stored_message(row: dict[str, Any]) -> StoredMessage:
@@ -958,8 +973,7 @@ class Client:
                 wait_for_message=wait_for_message,
             )
         self._remember(result.message_id, jid, payload)
-        with contextlib.suppress(Exception):
-            await self._record_outgoing(jid, result.message_id, payload)
+        await self._record_outgoing_best_effort(jid, result.message_id, payload)
         return result
 
     async def _send_with_outbox(
@@ -967,9 +981,21 @@ class Client:
     ) -> SendResult:
         result = await messenger.send_payload(jid, payload, wait_for_message=wait_for_message)
         self._remember(result.message_id, jid, payload)
-        with contextlib.suppress(Exception):
-            await self._record_outgoing(jid, result.message_id, payload)
+        await self._record_outgoing_best_effort(jid, result.message_id, payload)
         return result
+
+    async def _record_outgoing_best_effort(self, jid: str, message_id: str, payload: bytes) -> None:
+        # The message is already on the wire, so a local history failure must not fail the send.
+        # Log only identifiers and the exception type: never the message body or credentials.
+        try:
+            await self._record_outgoing(jid, message_id, payload)
+        except Exception as exc:
+            logger.warning(
+                "could not record outgoing message %s to %s: %s",
+                message_id,
+                jid,
+                type(exc).__name__,
+            )
 
     def _remember(self, message_id: str, jid: str, payload: bytes) -> None:
         self._outbox[message_id] = OutgoingMessage(chat_jid=jid, payload=payload)
@@ -1163,11 +1189,10 @@ class Client:
         protocol = received.parsed.protocol if received.parsed else None
         if protocol is None:  # pragma: no cover - guarded by the caller
             return
-        store = self._require_store()
         if protocol.kind == "history_sync":
             return
+        await self._store_protocol_change(received.chat_jid, protocol)
         if protocol.kind == "revoke":
-            await store.mark_message_deleted(received.chat_jid, protocol.message_id)
             self._emit(
                 RevokeEvent(
                     chat_jid=received.chat_jid,
@@ -1177,10 +1202,6 @@ class Client:
             )
             return
         if protocol.kind == "edit":
-            if protocol.text:
-                await store.update_message_text(
-                    received.chat_jid, protocol.message_id, protocol.text
-                )
             self._emit(
                 EditEvent(
                     chat_jid=received.chat_jid,

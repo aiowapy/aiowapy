@@ -68,6 +68,8 @@ async def on_message(event: MessageEvent) -> None:
     await client.mark_read(event, receipt_type="delivery")
 ```
 
+In a handler, `await event.mark_read()` is a shortcut for `client.mark_read(event)`.
+
 `mark_chat_read` changes the chat's read marker in the app-state store instead, the same
 marker the phone and other linked devices see. Pass `read=False` to mark the chat unread:
 

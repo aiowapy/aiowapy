@@ -6,8 +6,16 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `py.typed` marker, so type checkers use the annotations of the installed package (#163).
+
 ### Fixed
 
+- `SessionStore.delete_messages()` also clears the revocation markers of the chat, so
+  messages imported again afterwards keep their text and media (#195).
+- `Client.edit_message()` and `Client.revoke_message()` now change the stored original
+  instead of adding an empty message to the chat history (#194).
 - `jid_decode()` returns `None` for device or agent parts that are not plain ASCII digits
   (such as `-3`, `+3` or `1_0`). Such strings were parsed as JIDs, so the binary encoder
   could change them.
@@ -29,7 +37,7 @@ All notable changes to this project. The format follows
   and search continues; once a matching handler is selected, a handler failure is
   reported without invoking later handlers. Register specific message handlers before
   catch-all handlers. Non-message events keep fan-out dispatch to every matching
-  handler.
+  handler. See [Migrating to 0.4.0](docs/migration.md).
 
 ### Fixed
 
