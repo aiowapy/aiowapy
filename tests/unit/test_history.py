@@ -6,17 +6,22 @@ import zlib
 
 import pytest
 
-from aiowapy.messaging.history import HistorySyncService
+from aiowapy.crypto.media import encrypt_media
+from aiowapy.crypto.primitives import aes_cbc_decrypt, hkdf
+from aiowapy.messaging.history import HistorySyncResult, HistorySyncService
+from aiowapy.messaging.media import MediaStorage
 from aiowapy.models import MEDIA_IMAGE, MediaInfo
 from aiowapy.pb import bytes_field, message_field, varint_field
 from aiowapy.protocol.history import (
     HistoryError,
+    HistorySyncNotification,
     encode_conversation,
     encode_history_message,
     parse_history_sync,
     parse_notification,
 )
 from aiowapy.protocol.messages import encode_media, encode_text, parse_message
+from aiowapy.protocol.wabinary import Node
 from aiowapy.store import SessionStore
 
 CHAT = "491234567890@s.whatsapp.net"
@@ -257,5 +262,66 @@ async def test_overlapping_handles_write_each_message_once(tmp_path) -> None:
 
         assert sorted(slow.attempts) == ["G1", "H1", "H2"]
         assert len(await store.get_messages(CHAT)) == 2
+    finally:
+        await store.close()
+
+
+async def test_service_downloads_and_decrypts_history_media(tmp_path) -> None:
+    media_key = bytes(range(32))
+    compressed = zlib.compress(history_body())
+    encrypted = encrypt_media(media_key, "md-msg-hist", compressed)
+    # encrypt_media and the download share one label table, so pin the label here.
+    keys = hkdf(media_key, 112, b"WhatsApp History Keys")
+    assert aes_cbc_decrypt(keys[16:48], keys[:16], encrypted.ciphertext) == compressed
+
+    class Querier:
+        async def query(self, node: Node, *, timeout: float | None = None) -> Node:
+            host = Node(tag="host", attrs={"hostname": "media.example"})
+            conn = Node(tag="media_conn", attrs={"auth": "token"}, content=[host])
+            return Node(tag="iq", attrs={"type": "result"}, content=[conn])
+
+    class Transport:
+        def __init__(self) -> None:
+            self.gets: list[str] = []
+
+        async def post(self, url: str, data: bytes, headers: dict[str, str]) -> bytes:
+            raise AssertionError("history sync must not upload")  # pragma: no cover
+
+        async def get(self, url: str) -> bytes:
+            self.gets.append(url)
+            return encrypted.payload
+
+    notification = HistorySyncNotification(
+        direct_path="/v/t62/synthetic-history",
+        media_key=media_key,
+        file_sha256=encrypted.file_sha256,
+        file_enc_sha256=encrypted.file_enc_sha256,
+        file_length=len(compressed),
+        chunk_order=2,
+        progress=100,
+    )
+    transport = Transport()
+    store = SessionStore(tmp_path / "bot.session")
+    await store.open()
+    try:
+        service = HistorySyncService(MediaStorage(Querier(), transport), store)
+        result = await service.handle(notification)
+
+        assert transport.gets == ["https://media.example/v/t62/synthetic-history"]
+        assert result == HistorySyncResult(
+            sync_type=0, chats=2, messages=3, push_names=1, chunk_order=2, has_more=False
+        )
+
+        alice = await store.get_peer(CHAT)
+        assert alice is not None and alice["push_name"] == "Alice"
+        team = await store.get_peer(GROUP)
+        assert team is not None and team["subject"] == "Team"
+
+        messages = await store.get_messages(CHAT)
+        assert [(row["message_id"], row["text"]) for row in messages] == [
+            ("H2", "second"),
+            ("H1", "first"),
+        ]
+        assert [row["message_id"] for row in await store.get_messages(GROUP)] == ["G1"]
     finally:
         await store.close()

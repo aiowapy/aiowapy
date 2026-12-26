@@ -60,9 +60,29 @@ async def long_text(event: MessageEvent) -> None: ...
 ```
 
 Available: `F.text` (`.contains`, `.startswith`, `.endswith`, `.equals`, `.regexp`),
-`F.chat`, `F.sender`, `F.message_id`, `F.from_me`, `F.incoming`, `F.outgoing`,
-`F.group`, `F.private`, `F.photo`, `F.video`, `F.audio`, `F.voice`, `F.document`,
-`F.sticker`, `F.media(type)`, `F.custom(predicate)`.
+`F.chat`, `F.chat_in`, `F.sender`, `F.sender_in`, `F.message_id`, `F.from_me`,
+`F.incoming`, `F.outgoing`, `F.group`, `F.private`, `F.photo`, `F.video`, `F.audio`,
+`F.voice`, `F.document`, `F.sticker`, `F.media(type)`, `F.custom(predicate)`.
+
+### Several chats or senders
+
+`F.chat_in` and `F.sender_in` match a message when its `chat_jid` or `sender_jid` is one
+of the JIDs you pass. You can pass individual JIDs, a flat iterable such as a list, or
+both:
+
+```python
+ADMINS = ["15550000001@s.whatsapp.net", "15550000002@s.whatsapp.net"]
+
+@client.router.message(F.chat_in(["1203630@g.us", "1203631@g.us"]) & F.sender_in(ADMINS))
+async def admin_command(event: MessageEvent) -> None: ...
+```
+
+JIDs are compared as whole strings, so list both forms of a user who may appear as
+`@s.whatsapp.net` or `@lid`. Passing no JID, an empty collection or an empty string
+raises `ValueError` when the filter is built. Non-string entries and nested collections
+raise `TypeError`; pass a flat iterable of strings instead. Both filters match only
+`MessageEvent`, while `F.chat` and `F.sender` also match other events that carry the
+field, such as `ReceiptEvent`.
 
 ## Dispatch order
 
@@ -75,6 +95,8 @@ Handlers are evaluated in registration order:
   handlers.
 - **All other events (fan-out):** every matching handler runs in registration order, and
   `dispatch()` returns the total number of handlers called.
+
+Upgrading from 0.3? See [Migrating to 0.4.0](migration.md).
 
 ## Offline routing
 
@@ -127,6 +149,19 @@ own:
 await client.mark_read(event)                # receipt type="read"
 await client.mark_read(event, receipt_type="delivery")
 ```
+
+An event the client dispatched knows its client, so a handler can call the shortcut
+instead. It sends the same receipt:
+
+```python
+await event.mark_read()
+await event.mark_read(receipt_type="delivery")
+```
+
+Like `event.reply()`, it raises `RuntimeError` on an event you built yourself without a
+client. To change the chat's read marker rather than send a receipt, use
+`client.mark_chat_read()`: see
+[`mark_read` vs `mark_chat_read`](appstate.md#read-markers-mark_read-vs-mark_chat_read).
 
 ### Receipts for your messages
 
@@ -211,6 +246,65 @@ async def on_history(event: HistorySyncEvent) -> None:
 
 Do not send automated replies for imported history messages. See
 [Storage and history](storage.md#history-sync) for the session schema and chunk table details.
+
+## Parsing commands
+
+`parse_command(text, prefixes=("/",))` splits a message such as `/echo hello` into its
+parts. It returns a `CommandObject`, or `None` when the text is not a command.
+
+```python
+from aiowapy.filters import parse_command
+
+parse_command("/start")       # CommandObject(prefix='/', command='start', args=None)
+parse_command("/echo hello")  # CommandObject(prefix='/', command='echo', args='hello')
+parse_command("hello")        # None
+```
+
+| Field | Value |
+|---|---|
+| `prefix` | the prefix that matched, such as `/` |
+| `command` | the name after the prefix, up to the first whitespace; case is kept |
+| `args` | the rest without surrounding whitespace, or `None` if there is none |
+
+The result is `None` when:
+
+- `text` is `None` or empty;
+- the text does not start with one of the prefixes (`hello`, or ` /start` with a leading
+  space);
+- no command name follows the prefix directly (`/` or `/ start`).
+
+Pass `prefixes` to choose your own. They replace the default, so include `/` if you still
+want it. When several prefixes match, the longest one wins:
+
+```python
+parse_command("!ban 42", prefixes=("!", "!!"))   # CommandObject(prefix='!', command='ban', args='42')
+parse_command("!!ban 42", prefixes=("!", "!!"))  # CommandObject(prefix='!!', command='ban', args='42')
+parse_command("/start", prefixes=("!",))         # None
+```
+
+`prefixes` must be a collection such as a tuple: a single string raises `TypeError`, and
+an empty prefix raises `ValueError`.
+
+The parser is standalone. It does not register anything with the router or change handler
+signatures: handlers still receive only the event. Call it in a filter and again in the
+handler:
+
+```python
+from aiowapy import F, MessageEvent
+from aiowapy.filters import parse_command
+
+def is_echo(event: MessageEvent) -> bool:
+    parsed = parse_command(event.text)
+    return parsed is not None and parsed.command == "echo"
+
+@client.router.message(F.incoming & F.custom(is_echo))
+async def echo(event: MessageEvent) -> None:
+    parsed = parse_command(event.text)
+    if parsed is None or parsed.args is None:
+        await event.answer("Usage: /echo <text>")
+    else:
+        await event.answer(parsed.args)
+```
 
 ## Offline commands
 

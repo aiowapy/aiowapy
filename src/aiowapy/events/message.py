@@ -5,6 +5,7 @@ from dataclasses import InitVar, dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from aiowapy.protocol.media import MediaInfo
+from aiowapy.protocol.receipts import RECEIPT_READ
 from aiowapy.protocol.wabinary import Node
 
 if TYPE_CHECKING:
@@ -30,6 +31,8 @@ class _MessageClient(Protocol):
         sender_jid: str | None = None,
         wait_for_message: bool = False,
     ) -> SendResult: ...
+
+    async def mark_read(self, event: MessageEvent, *, receipt_type: str = RECEIPT_READ) -> None: ...
 
 
 _EVENT_CLIENTS: dict[int, tuple[weakref.ref[MessageEvent], _MessageClient]] = {}
@@ -98,6 +101,10 @@ class MessageEvent:
             sender_jid=sender,
             wait_for_message=wait_for_message,
         )
+
+    async def mark_read(self, *, receipt_type: str = RECEIPT_READ) -> None:
+        """Tell the sender this message was read (or just delivered)."""
+        await self._require_client().mark_read(self, receipt_type=receipt_type)
 
 
 __all__ = ["MessageEvent"]
