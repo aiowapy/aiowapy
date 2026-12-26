@@ -195,6 +195,8 @@ The transport only replaces the HTTP requests. `send_media` and `download_media`
 connected client, because the media host list comes over the chat socket.
 
 A `requests` or `httpx` adapter has the same two methods and makes the real calls inside them.
+`requests` is synchronous, so run its calls with `asyncio.to_thread()` to avoid blocking the
+event loop, or use `httpx.AsyncClient` and await the requests directly.
 
 ## Types and field mapping
 
