@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -926,6 +928,226 @@ async def test_double_connect_is_rejected(tmp_path: Path) -> None:
         await client.close()
 
 
+class CountingServer(FakeServer):
+    """Counts how often the client closes the transport; accepts the login by default."""
+
+    def __init__(self, *, accept: bool = True) -> None:
+        super().__init__()
+        self.close_calls = 0
+        self.reached = asyncio.Event()
+        if accept:
+            self.push(Node(tag="success", attrs={"jid": ME}))
+
+    async def connect(self) -> None:
+        await super().connect()
+        self.reached.set()
+
+    async def close(self) -> None:
+        await super().close()
+        self.close_calls += 1
+
+
+@pytest.fixture
+async def loop_errors() -> AsyncIterator[list[dict[str, object]]]:
+    """Collect what asyncio reports for lost tasks and unretrieved exceptions."""
+    errors: list[dict[str, object]] = []
+    asyncio.get_running_loop().set_exception_handler(lambda _loop, context: errors.append(context))
+    yield errors
+    gc.collect()
+    assert errors == []
+
+
+async def client_tasks() -> list[str]:
+    """Names of the client's tasks, after giving finished ones a chance to leave."""
+    for _ in range(10):
+        await asyncio.sleep(0)
+    names = (task.get_name() for task in asyncio.all_tasks())
+    return sorted(name for name in names if name.startswith("wapy-"))
+
+
+SERVING_TASKS = ["wapy-connect", "wapy-dispatch", "wapy-keepalive"]
+
+
+@pytest.mark.usefixtures("loop_errors")
+@pytest.mark.parametrize("concurrent", [False, True])
+async def test_close_twice_disconnects_once(tmp_path: Path, concurrent: bool) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    server = CountingServer()
+    client = Client(path, transport_factory=lambda: server)
+    disconnects: list[DisconnectedEvent] = []
+    client.router.on(DisconnectedEvent)(disconnects.append)
+    await asyncio.wait_for(client.connect(), timeout=5)
+    assert await client_tasks() == SERVING_TASKS
+    if concurrent:
+        await asyncio.gather(client.close(), client.close())
+    else:
+        await client.close()
+        await client.close()
+    assert server.close_calls == 1
+    assert disconnects == []
+    assert not client.connected
+    assert await client_tasks() == []
+
+
+@pytest.mark.usefixtures("loop_errors")
+async def test_close_before_connect_is_harmless(tmp_path: Path) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    server = CountingServer()
+    client = Client(path, transport_factory=lambda: server)
+    await client.close()
+    assert server.close_calls == 0
+    await asyncio.wait_for(client.connect(), timeout=5)
+    assert client.connected
+    await client.close()
+    assert server.close_calls == 1
+
+
+@pytest.mark.usefixtures("loop_errors")
+async def test_context_manager_closes_after_a_dropped_connection(tmp_path: Path) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    first, second = CountingServer(), CountingServer()
+    servers = iter([first, second])
+    client = Client(path, transport_factory=lambda: next(servers), reconnect_delay=0)
+    connects: asyncio.Queue[ConnectedEvent] = asyncio.Queue()
+    disconnects: list[DisconnectedEvent] = []
+    client.router.on(ConnectedEvent)(connects.put_nowait)
+    client.router.on(DisconnectedEvent)(disconnects.append)
+    async with client:
+        await asyncio.wait_for(connects.get(), timeout=5)
+        first.inbox.put_nowait(None)  # drop the connection
+        await asyncio.wait_for(connects.get(), timeout=5)
+        assert client.connected
+        assert await client_tasks() == SERVING_TASKS
+        await client.close()  # __aexit__ closes once more
+    assert (first.close_calls, second.close_calls) == (1, 1)
+    assert [event.reason for event in disconnects] == ["connection closed"]
+    assert await client_tasks() == []
+
+
+@pytest.mark.usefixtures("loop_errors")
+async def test_close_while_waiting_to_reconnect(tmp_path: Path) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    server = CountingServer()
+    servers = iter([server])
+    client = Client(
+        path,
+        transport_factory=lambda: next(servers),
+        reconnect_delay=3600,
+        max_reconnect_delay=3600,
+    )
+    disconnects: asyncio.Queue[DisconnectedEvent] = asyncio.Queue()
+    client.router.on(DisconnectedEvent)(disconnects.put_nowait)
+    await asyncio.wait_for(client.connect(), timeout=5)
+    server.inbox.put_nowait(None)  # drop the connection
+    await asyncio.wait_for(disconnects.get(), timeout=5)
+    assert await client_tasks() == ["wapy-connect"]
+    await asyncio.wait_for(client.close(), timeout=5)
+    await client.close()
+    assert disconnects.empty()
+    assert server.close_calls == 1
+    assert await client_tasks() == []
+
+
+@pytest.mark.usefixtures("loop_errors")
+async def test_close_from_a_disconnected_handler_stops_reconnecting(tmp_path: Path) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    server = CountingServer()
+    servers = iter([server])
+    client = Client(path, transport_factory=lambda: next(servers), reconnect_delay=3600)
+    disconnects: list[DisconnectedEvent] = []
+
+    @client.router.on(DisconnectedEvent)
+    async def close(event: DisconnectedEvent) -> None:
+        disconnects.append(event)
+        await client.close()
+
+    await asyncio.wait_for(client.connect(), timeout=5)
+    server.inbox.put_nowait(None)  # drop the connection
+    await asyncio.wait_for(client._done.wait(), timeout=5)
+    assert await client_tasks() == []
+    assert len(disconnects) == 1
+    assert server.close_calls == 1
+
+
+@pytest.mark.usefixtures("loop_errors")
+async def test_close_while_connecting_fails_the_pending_connect(tmp_path: Path) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    server = CountingServer(accept=False)
+    client = Client(path, transport_factory=lambda: server)
+    connecting = asyncio.create_task(client.connect())
+    await asyncio.wait_for(server.reached.wait(), timeout=5)
+    await client.close()
+    with pytest.raises(ClientError, match="closed while connecting"):
+        await asyncio.wait_for(connecting, timeout=5)
+    await client.close()
+    assert server.close_calls == 1
+    assert await client_tasks() == []
+
+
+@pytest.mark.usefixtures("loop_errors")
+@pytest.mark.parametrize("step", ["open", "load_creds"])
+async def test_close_while_opening_the_store_fails_the_pending_connect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    entered, release = asyncio.Event(), asyncio.Event()
+    stores: list[SessionStore] = []
+    original = getattr(SessionStore, step)
+
+    async def paused(store: SessionStore) -> object:
+        stores.append(store)
+        entered.set()
+        await release.wait()
+        return await original(store)
+
+    monkeypatch.setattr(SessionStore, step, paused)
+    server = CountingServer()
+    client = Client(path, transport_factory=lambda: server)
+    connecting = asyncio.create_task(client.connect())
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    closing = asyncio.create_task(client.close())
+    asyncio.get_running_loop().call_soon(release.set)  # runs after close() has started
+    with pytest.raises(ClientError, match="closed while connecting"):
+        await asyncio.wait_for(connecting, timeout=5)
+    await asyncio.wait_for(closing, timeout=5)
+    assert [store._conn for store in stores] == [None]
+    assert not server.reached.is_set()
+    assert await client_tasks() == []
+
+
+@pytest.mark.usefixtures("loop_errors")
+async def test_close_from_a_connected_handler_is_not_a_failure(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    server = CountingServer()
+    client = Client(path, transport_factory=lambda: server)
+    connect_returned = asyncio.Event()
+    disconnects: list[DisconnectedEvent] = []
+    client.router.on(DisconnectedEvent)(disconnects.append)
+
+    @client.router.on(ConnectedEvent)
+    async def close(_event: ConnectedEvent) -> None:
+        await connect_returned.wait()
+        await client.close()
+
+    await asyncio.wait_for(client.connect(), timeout=5)
+    connect_returned.set()
+    await asyncio.wait_for(client._done.wait(), timeout=5)
+    assert await client_tasks() == []
+    assert disconnects == []
+    assert server.close_calls == 1
+    assert [record for record in caplog.records if record.levelname == "ERROR"] == []
+
+
 async def test_send_text_to_a_group_uses_sender_keys(tmp_path: Path) -> None:
     client, server, _credentials = await connected_client(tmp_path)
     try:
@@ -1172,6 +1394,7 @@ async def test_logged_out_stream_error_stops_reconnecting(tmp_path: Path) -> Non
     await asyncio.wait_for(client.run(), timeout=5)
     assert disconnects and "401" in disconnects[-1].reason
     assert not client.connected
+    await client.close()
 
 
 async def incoming_payload(

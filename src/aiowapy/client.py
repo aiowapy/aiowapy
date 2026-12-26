@@ -268,6 +268,7 @@ class Client:
         self._media_transport: MediaTransport = media_transport or UrllibMediaTransport()
         self._session: ClientSession | None = None
 
+        self._opening = asyncio.Lock()  # held by connect() while it opens the session file
         self._ready = asyncio.Event()
         self._done = asyncio.Event()
         self._closed = False
@@ -297,20 +298,20 @@ class Client:
         """
         if self._runner is not None:
             raise ClientError("the client is already connected")
-        self._store = SessionStore(self._path)
-        await self._store.open()
-        raw = await self._store.load_creds()
-        if raw is None:
-            await self._store.save_creds(generate_credentials().to_dict())
+        async with self._opening:
+            self._store = SessionStore(self._path)
+            await self._store.open()
+            raw = await self._store.load_creds()
+            if raw is None:
+                await self._store.save_creds(generate_credentials().to_dict())
 
         self._closed = False
         self._stop_reconnect = False
         self._done.clear()
-        self._runner = asyncio.create_task(self._connection_loop(), name="wapy-connect")
+        runner = asyncio.create_task(self._connection_loop(), name="wapy-connect")
+        self._runner = runner
         ready = asyncio.create_task(self._ready.wait(), name="wapy-ready")
-        done, _pending = await asyncio.wait(
-            {ready, self._runner}, return_when=asyncio.FIRST_COMPLETED
-        )
+        done, _pending = await asyncio.wait({ready, runner}, return_when=asyncio.FIRST_COMPLETED)
         if ready in done:
             ready.cancel()
             info = self.info
@@ -318,7 +319,10 @@ class Client:
                 raise ClientError("connected without client info")
             return info
         ready.cancel()
-        error = self._runner.exception() if self._runner.done() else None
+        if runner.cancelled():
+            # close() stopped the attempt and releases the session file itself.
+            raise ClientError("the client was closed while connecting")
+        error = runner.exception()
         await self._shutdown()
         if isinstance(error, SessionError):
             raise error
@@ -331,8 +335,13 @@ class Client:
         await self._done.wait()
 
     async def close(self) -> None:
-        """Stop serving and release the session file."""
-        self._closed = True
+        """Stop serving and release the session file.
+
+        Safe to call more than once and from an event handler. A pending `connect()`
+        raises `ClientError`, and closing does not dispatch `DisconnectedEvent`.
+        """
+        async with self._opening:  # a store that is still opening cannot be released
+            self._closed = True
         stream = self._stream
         if stream is not None:
             # Close from a separate task: this handler runs inside the dispatch
@@ -400,6 +409,8 @@ class Client:
                 if self._last_error is not None:
                     reason = self._last_error
                     self._last_error = None
+            if self._closed:
+                break
             await self.router.dispatch(DisconnectedEvent(reason=reason))
             if self._closed or self._stop_reconnect or not self._reconnect:
                 break
@@ -442,6 +453,8 @@ class Client:
         self._keepalive = asyncio.create_task(self._keepalive_loop(stream), name="wapy-keepalive")
         self._ready.set()
         await self.router.dispatch(ConnectedEvent(jid=self.info.jid, lid=state.lid))
+        if self._closed:  # a handler called close(), which already stopped the helpers
+            return
         try:
             await self._announce_presence()
             await stream.wait_closed()
