@@ -3,13 +3,14 @@ from __future__ import annotations
 import asyncio
 import gc
 import logging
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from aiowapy.client import Client, ClientError
+from aiowapy.client import STABLE_CONNECTION_TIME, Client, ClientError
 from aiowapy.creds import DeviceCredentials, generate_credentials
 from aiowapy.crypto.primitives import KeyPair, generate_keypair
 from aiowapy.crypto.session import encrypt as signal_encrypt
@@ -1367,6 +1368,172 @@ async def test_reconnect_after_a_dropped_connection(tmp_path: Path) -> None:
             await asyncio.sleep(0.01)
         assert connects, "the client never reconnected"
         assert client.connected
+    finally:
+        await client.close()
+
+
+class RefusingServer(FakeServer):
+    """A server that cannot be reached."""
+
+    async def connect(self) -> None:
+        raise ConnectionError("refused by the test")
+
+
+def accepting_server() -> FakeServer:
+    server = FakeServer()
+    server.push(Node(tag="success", attrs={"jid": ME}))
+    return server
+
+
+@pytest.fixture
+def backoff(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record the delays the connection loop asks for, without waiting for them."""
+    delays: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(delay: float) -> None:
+        task = asyncio.current_task()
+        if task is not None and task.get_name() == "wapy-connect":
+            delays.append(delay)
+            delay = 0
+        await real_sleep(delay)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    return delays
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({}, [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]),
+        ({"reconnect_delay": 0.5, "max_reconnect_delay": 3.0}, [0.5, 1.0, 2.0, 3.0, 3.0]),
+        ({"reconnect_delay": 2.0, "max_reconnect_delay": 8.0}, [2.0, 4.0, 8.0, 8.0]),
+    ],
+)
+async def test_reconnect_delay_doubles_up_to_the_maximum(
+    tmp_path: Path, backoff: list[float], options: dict[str, float], expected: list[float]
+) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    servers = iter([*(RefusingServer() for _ in expected), accepting_server()])
+    client = Client(path, transport_factory=lambda: next(servers), **options)
+    try:
+        await asyncio.wait_for(client.connect(), timeout=5)
+        assert backoff == expected
+    finally:
+        await client.close()
+
+
+class FakeClock:
+    """Stands in for the `time` module that the client reads."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def time(self) -> float:
+        return time.time()
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    fake = FakeClock()
+    monkeypatch.setattr("aiowapy.client.time", fake)
+    return fake
+
+
+async def test_reconnect_delay_restarts_after_a_stable_connection(
+    tmp_path: Path, backoff: list[float], clock: FakeClock
+) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    first, second, third = accepting_server(), accepting_server(), accepting_server()
+    servers = iter([RefusingServer(), RefusingServer(), first, RefusingServer(), second, third])
+    client = Client(path, transport_factory=lambda: next(servers))
+    connects: asyncio.Queue[ConnectedEvent] = asyncio.Queue()
+    client.router.on(ConnectedEvent)(connects.put_nowait)
+    try:
+        await asyncio.wait_for(client.connect(), timeout=5)
+        await asyncio.wait_for(connects.get(), timeout=5)
+        assert backoff == [1.0, 2.0]
+
+        backoff.clear()
+        clock.now += STABLE_CONNECTION_TIME
+        first.inbox.put_nowait(None)  # drop the connection
+        await asyncio.wait_for(connects.get(), timeout=5)
+        assert backoff == [1.0, 2.0]
+
+        backoff.clear()
+        clock.now += STABLE_CONNECTION_TIME
+        second.inbox.put_nowait(None)
+        await asyncio.wait_for(connects.get(), timeout=5)
+        assert backoff == [1.0]
+    finally:
+        await client.close()
+
+
+@pytest.mark.parametrize("uptime", [0.0, STABLE_CONNECTION_TIME - 1])
+async def test_reconnect_delay_keeps_growing_when_logins_are_dropped_early(
+    tmp_path: Path, backoff: list[float], clock: FakeClock, uptime: float
+) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    accepting = [accepting_server() for _ in range(8)]
+    servers = iter(accepting)
+    client = Client(path, transport_factory=lambda: next(servers))
+    connects: asyncio.Queue[ConnectedEvent] = asyncio.Queue()
+    client.router.on(ConnectedEvent)(connects.put_nowait)
+    try:
+        await asyncio.wait_for(client.connect(), timeout=5)
+        await asyncio.wait_for(connects.get(), timeout=5)
+        for server in accepting[:-1]:
+            clock.now += uptime
+            server.inbox.put_nowait(None)  # drop the connection
+            await asyncio.wait_for(connects.get(), timeout=5)
+        assert backoff == [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]
+    finally:
+        await client.close()
+
+
+async def test_reconnect_disabled_stops_after_a_dropped_connection(
+    tmp_path: Path, backoff: list[float]
+) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    server = accepting_server()
+    servers = iter([server])
+    client = Client(path, transport_factory=lambda: next(servers), reconnect=False)
+    disconnects: list[DisconnectedEvent] = []
+    client.router.on(DisconnectedEvent)(disconnects.append)
+    try:
+        await asyncio.wait_for(client.connect(), timeout=5)
+        server.inbox.put_nowait(None)  # drop the connection
+        await asyncio.wait_for(client.run(), timeout=5)
+        assert [event.reason for event in disconnects] == ["connection closed"]
+        assert backoff == []
+    finally:
+        await client.close()
+
+
+@pytest.mark.parametrize("code", ["401", "403", "409"])
+async def test_logged_out_code_never_schedules_a_reconnect(
+    tmp_path: Path, backoff: list[float], code: str
+) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    server = accepting_server()
+    servers = iter([server])
+    client = Client(path, transport_factory=lambda: next(servers))
+    disconnects: list[DisconnectedEvent] = []
+    client.router.on(DisconnectedEvent)(disconnects.append)
+    try:
+        await asyncio.wait_for(client.connect(), timeout=5)
+        server.push(Node(tag="stream:error", attrs={"code": code}))
+        await asyncio.wait_for(client.run(), timeout=5)
+        assert [event.reason for event in disconnects] == [f"stream error {code}"]
+        assert backoff == []
     finally:
         await client.close()
 

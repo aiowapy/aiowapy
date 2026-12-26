@@ -16,6 +16,8 @@ All notable changes to this project. The format follows
   messages imported again afterwards keep their text and media (#195).
 - `Client.edit_message()` and `Client.revoke_message()` now change the stored original
   instead of adding an empty message to the chat history (#194).
+- The reconnect delay starts again from `reconnect_delay` after a connection that stayed up
+  for at least 60 seconds. It only ever grew before.
 - `jid_decode()` returns `None` for device or agent parts that are not plain ASCII digits
   (such as `-3`, `+3` or `1_0`). Such strings were parsed as JIDs, so the binary encoder
   could change them.
