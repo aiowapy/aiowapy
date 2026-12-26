@@ -16,6 +16,8 @@ All notable changes to this project. The format follows
   messages imported again afterwards keep their text and media (#195).
 - `Client.edit_message()` and `Client.revoke_message()` now change the stored original
   instead of adding an empty message to the chat history (#194).
+- The reconnect delay starts again from `reconnect_delay` after a connection that stayed up
+  for at least 60 seconds. It only ever grew before.
 
 ## [0.4.0] — 2026-12-24
 

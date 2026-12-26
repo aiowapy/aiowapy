@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from aiowapy.client import Client, ClientError
+from aiowapy.client import STABLE_CONNECTION_TIME, Client, ClientError
 from aiowapy.creds import DeviceCredentials, generate_credentials
 from aiowapy.crypto.primitives import KeyPair, generate_keypair
 from aiowapy.crypto.session import encrypt as signal_encrypt
@@ -1201,8 +1202,28 @@ async def test_reconnect_delay_doubles_up_to_the_maximum(
         await client.close()
 
 
-async def test_reconnect_delay_restarts_after_a_successful_connection(
-    tmp_path: Path, backoff: list[float]
+class FakeClock:
+    """Stands in for the `time` module that the client reads."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def time(self) -> float:
+        return time.time()
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    fake = FakeClock()
+    monkeypatch.setattr("aiowapy.client.time", fake)
+    return fake
+
+
+async def test_reconnect_delay_restarts_after_a_stable_connection(
+    tmp_path: Path, backoff: list[float], clock: FakeClock
 ) -> None:
     path = tmp_path / "bot.session"
     await seeded_store(path, generate_credentials())
@@ -1217,14 +1238,39 @@ async def test_reconnect_delay_restarts_after_a_successful_connection(
         assert backoff == [1.0, 2.0]
 
         backoff.clear()
+        clock.now += STABLE_CONNECTION_TIME
         first.inbox.put_nowait(None)  # drop the connection
         await asyncio.wait_for(connects.get(), timeout=5)
         assert backoff == [1.0, 2.0]
 
         backoff.clear()
+        clock.now += STABLE_CONNECTION_TIME
         second.inbox.put_nowait(None)
         await asyncio.wait_for(connects.get(), timeout=5)
         assert backoff == [1.0]
+    finally:
+        await client.close()
+
+
+@pytest.mark.parametrize("uptime", [0.0, STABLE_CONNECTION_TIME - 1])
+async def test_reconnect_delay_keeps_growing_when_logins_are_dropped_early(
+    tmp_path: Path, backoff: list[float], clock: FakeClock, uptime: float
+) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    accepting = [accepting_server() for _ in range(8)]
+    servers = iter(accepting)
+    client = Client(path, transport_factory=lambda: next(servers))
+    connects: asyncio.Queue[ConnectedEvent] = asyncio.Queue()
+    client.router.on(ConnectedEvent)(connects.put_nowait)
+    try:
+        await asyncio.wait_for(client.connect(), timeout=5)
+        await asyncio.wait_for(connects.get(), timeout=5)
+        for server in accepting[:-1]:
+            clock.now += uptime
+            server.inbox.put_nowait(None)  # drop the connection
+            await asyncio.wait_for(connects.get(), timeout=5)
+        assert backoff == [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]
     finally:
         await client.close()
 

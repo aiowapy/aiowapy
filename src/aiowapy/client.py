@@ -113,6 +113,7 @@ DEFAULT_PUSH_NAME = "wapy"
 KEEPALIVE_INTERVAL = 30.0
 KEEPALIVE_TIMEOUT = 35.0
 MAX_RECONNECT_DELAY = 30.0
+STABLE_CONNECTION_TIME = 60.0
 MAX_TRACKED_RETRIES = 512
 OUTBOX_LIMIT = 256
 LOGGED_OUT_CODES = {401, 403, 409}
@@ -269,6 +270,7 @@ class Client:
         self._session: ClientSession | None = None
 
         self._ready = asyncio.Event()
+        self._connected_at: float | None = None
         self._done = asyncio.Event()
         self._closed = False
         self._stop_reconnect = False
@@ -396,10 +398,15 @@ class Client:
             finally:
                 self._ready.clear()
                 self._stream = None
-                if self.info is not None:
-                    # The login was accepted, so this drop starts a new outage.
-                    delay = self._reconnect_delay
                 self.info = None
+                # Only a connection that lasted ends the outage. A server that accepts the
+                # login and drops it right away must still see growing delays.
+                if (
+                    self._connected_at is not None
+                    and time.monotonic() - self._connected_at >= STABLE_CONNECTION_TIME
+                ):
+                    delay = self._reconnect_delay
+                self._connected_at = None
                 if self._last_error is not None:
                     reason = self._last_error
                     self._last_error = None
@@ -443,6 +450,7 @@ class Client:
         stream.on_node(self._enqueue)
         self._worker = asyncio.create_task(self._process_loop(), name="wapy-dispatch")
         self._keepalive = asyncio.create_task(self._keepalive_loop(stream), name="wapy-keepalive")
+        self._connected_at = time.monotonic()
         self._ready.set()
         await self.router.dispatch(ConnectedEvent(jid=self.info.jid, lid=state.lid))
         try:
