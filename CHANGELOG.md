@@ -21,6 +21,9 @@ All notable changes to this project. The format follows
 - `jid_decode()` returns `None` for device or agent parts that are not plain ASCII digits
   (such as `-3`, `+3` or `1_0`). Such strings were parsed as JIDs, so the binary encoder
   could change them.
+- `decode_node()` raises `DecodeError` for malformed frames that raised `RecursionError` or
+  `IndexError`, took exponential time (nested interop JIDs) or inflated without a size
+  limit (#217).
 
 ## [0.4.0] — 2026-12-24
 
