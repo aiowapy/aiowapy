@@ -18,6 +18,9 @@ All notable changes to this project. The format follows
   instead of adding an empty message to the chat history (#194).
 - The reconnect delay starts again from `reconnect_delay` after a connection that stayed up
   for at least 60 seconds. It only ever grew before.
+- `jid_decode()` returns `None` for device or agent parts that are not plain ASCII digits
+  (such as `-3`, `+3` or `1_0`). Such strings were parsed as JIDs, so the binary encoder
+  could change them.
 
 ## [0.4.0] — 2026-12-24
 

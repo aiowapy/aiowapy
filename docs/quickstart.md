@@ -157,6 +157,9 @@ async def echo(event: MessageEvent) -> None:
   re-pairing is a user decision.
 - **Keepalive** is a node-level `<iq xmlns="w:p"><ping/></iq>` every 30 seconds; the
   connection counts as dead after 35 seconds of silence.
+- **Closing**: `close()` can be called more than once, from any task or event handler. It
+  does not dispatch `DisconnectedEvent`, which is reserved for connections that end on
+  their own. A `connect()` that is still waiting raises `ClientError`.
 - **Session file** is created with `0600` permissions. It contains the private keys:
   treat it like a password. See
   [Troubleshooting storage problems](storage.md#troubleshooting-storage-problems) for

@@ -51,6 +51,9 @@ def jid_decode(jid: str | None) -> FullJid | None:
     user_combined = jid[:separator]
     user_agent, _, device_raw = user_combined.partition(":")
     user, _, agent_raw = user_agent.partition("_")
+    # int() alone would also accept "-3", "+3", " 3", "1_0" and non-ASCII digits.
+    if any(raw and not (raw.isascii() and raw.isdigit()) for raw in (device_raw, agent_raw)):
+        return None
     try:
         device = int(device_raw) if device_raw else None
         agent = int(agent_raw) if agent_raw else None
