@@ -1091,6 +1091,38 @@ async def test_close_while_connecting_fails_the_pending_connect(tmp_path: Path) 
 
 
 @pytest.mark.usefixtures("loop_errors")
+@pytest.mark.parametrize("step", ["open", "load_creds"])
+async def test_close_while_opening_the_store_fails_the_pending_connect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    path = tmp_path / "bot.session"
+    await seeded_store(path, generate_credentials())
+    entered, release = asyncio.Event(), asyncio.Event()
+    stores: list[SessionStore] = []
+    original = getattr(SessionStore, step)
+
+    async def paused(store: SessionStore) -> object:
+        stores.append(store)
+        entered.set()
+        await release.wait()
+        return await original(store)
+
+    monkeypatch.setattr(SessionStore, step, paused)
+    server = CountingServer()
+    client = Client(path, transport_factory=lambda: server)
+    connecting = asyncio.create_task(client.connect())
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    closing = asyncio.create_task(client.close())
+    asyncio.get_running_loop().call_soon(release.set)  # runs after close() has started
+    with pytest.raises(ClientError, match="closed while connecting"):
+        await asyncio.wait_for(connecting, timeout=5)
+    await asyncio.wait_for(closing, timeout=5)
+    assert [store._conn for store in stores] == [None]
+    assert not server.reached.is_set()
+    assert await client_tasks() == []
+
+
+@pytest.mark.usefixtures("loop_errors")
 async def test_close_from_a_connected_handler_is_not_a_failure(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

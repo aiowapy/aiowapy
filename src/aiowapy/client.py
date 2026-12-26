@@ -268,6 +268,7 @@ class Client:
         self._media_transport: MediaTransport = media_transport or UrllibMediaTransport()
         self._session: ClientSession | None = None
 
+        self._opening = asyncio.Lock()  # held by connect() while it opens the session file
         self._ready = asyncio.Event()
         self._done = asyncio.Event()
         self._closed = False
@@ -297,11 +298,12 @@ class Client:
         """
         if self._runner is not None:
             raise ClientError("the client is already connected")
-        self._store = SessionStore(self._path)
-        await self._store.open()
-        raw = await self._store.load_creds()
-        if raw is None:
-            await self._store.save_creds(generate_credentials().to_dict())
+        async with self._opening:
+            self._store = SessionStore(self._path)
+            await self._store.open()
+            raw = await self._store.load_creds()
+            if raw is None:
+                await self._store.save_creds(generate_credentials().to_dict())
 
         self._closed = False
         self._stop_reconnect = False
@@ -338,7 +340,8 @@ class Client:
         Safe to call more than once and from an event handler. A pending `connect()`
         raises `ClientError`, and closing does not dispatch `DisconnectedEvent`.
         """
-        self._closed = True
+        async with self._opening:  # a store that is still opening cannot be released
+            self._closed = True
         stream = self._stream
         if stream is not None:
             # Close from a separate task: this handler runs inside the dispatch
