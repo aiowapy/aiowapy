@@ -60,8 +60,9 @@ await client.send_reaction(chat, message_id, "👍")
 await client.send_reaction(chat, message_id, "")      # retract
 ```
 
-Incoming reactions are stored per sender and dispatched as `ReactionEvent`; read them
-with `await client.reactions(chat, message_id)`.
+Reactions are stored per sender; read them with `await client.reactions(chat, message_id)`.
+Your own are listed under your account JID, without the device number that
+`client.info.jid` carries. Only incoming reactions are dispatched as `ReactionEvent`.
 
 ## Edit and delete
 
