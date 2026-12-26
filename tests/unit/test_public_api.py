@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import aiowapy
 import aiowapy.events
 
@@ -29,3 +31,7 @@ def test_event_exports_are_the_events_module_objects() -> None:
 def test_all_exports_resolve_to_package_attributes() -> None:
     for name in aiowapy.__all__:
         assert getattr(aiowapy, name) is not None
+
+
+def test_package_ships_the_py_typed_marker() -> None:
+    assert (Path(aiowapy.__file__).parent / "py.typed").is_file()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -470,6 +471,50 @@ async def test_get_chat_includes_message_stats_for_one_peer(tmp_path: Path) -> N
         await client.close()
 
 
+async def test_save_message_creates_chat_peer(tmp_path: Path) -> None:
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        user = "494444444444@s.whatsapp.net"
+        group = "120363000000000002@g.us"
+        await client.save_message(user, "M1", "hello", timestamp=50)
+        await client.save_message(group, "M2", "team", timestamp=60)
+
+        peer = await client.get_chat(user)
+        assert peer is not None
+        assert peer.kind == "user"
+        assert peer.total_messages == 1 and peer.last_message_at == 50
+        chat = await client.get_chat(group)
+        assert chat is not None
+        assert chat.kind == "group"
+        assert chat.total_messages == 1 and chat.last_message_at == 60
+        listed = {item.jid: item for item in await client.get_chats()}
+        assert peer == listed[user]
+        assert chat == listed[group]
+    finally:
+        await client.close()
+
+
+async def test_save_message_preserves_existing_peer_names(tmp_path: Path) -> None:
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        store = client._require_store()
+        await store.upsert_peer(PEER, "user", contact_name="Alice", phone="492222222222")
+        await store.upsert_peer(GROUP, "group", subject="Team")
+        await client.save_message(PEER, "M1", "hi", timestamp=10)
+        await client.save_message(GROUP, "M2", "hello", timestamp=20)
+
+        peer = await client.get_chat(PEER)
+        assert peer is not None
+        assert peer.kind == "user"
+        assert peer.contact_name == "Alice" and peer.phone == "492222222222"
+        group = await client.get_chat(GROUP)
+        assert group is not None
+        assert group.kind == "group"
+        assert group.subject == "Team"
+    finally:
+        await client.close()
+
+
 async def test_contact_names_and_user_listing(tmp_path: Path) -> None:
     client, server, credentials = await connected_client(tmp_path)
     received: asyncio.Queue[MessageEvent] = asyncio.Queue()
@@ -515,6 +560,21 @@ async def test_user_and_group_listings_are_bounded(tmp_path: Path) -> None:
             await client.get_users(limit=-1)
         with pytest.raises(ValueError):
             await client.get_groups(limit=-1)
+    finally:
+        await client.close()
+
+
+async def test_chat_history_and_chats_reject_negative_limits(tmp_path: Path) -> None:
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        await client.save_message(PEER, "M1", "hi")
+        assert await client.get_chat_history(PEER, limit=0) == []
+        assert await client.get_chats(limit=0) == []
+
+        with pytest.raises(ValueError, match="limit"):
+            await client.get_chat_history(PEER, limit=-1)
+        with pytest.raises(ValueError, match="limit"):
+            await client.get_chats(limit=-1)
     finally:
         await client.close()
 
@@ -636,6 +696,46 @@ async def test_send_text_encrypts_for_every_device(tmp_path: Path) -> None:
         await client.close()
 
 
+@pytest.mark.parametrize(
+    "chat_jid, path",
+    [(PEER, "private"), (GROUP, "group"), (PEER, "outbox")],
+    ids=["deliver-private", "deliver-group", "send-with-outbox"],
+)
+async def test_failed_local_history_write_is_logged_and_send_still_returns(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    chat_jid: str,
+    path: str,
+) -> None:
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        store = client._require_store()
+
+        async def failing_save(*_args: object, **_kwargs: object) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(store, "save_message", failing_save)
+        with caplog.at_level(logging.WARNING, logger="aiowapy"):
+            if path == "outbox":
+                result = await client._send_with_outbox(
+                    client._require_messenger(),
+                    chat_jid,
+                    encode_text("secret ping"),
+                    wait_for_message=True,
+                )
+            else:
+                result = await client.send_text(chat_jid, "secret ping")
+        assert result.acked is True
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert warnings, "expected a warning about the outgoing message that was not recorded"
+        logged = warnings[0].getMessage()
+        assert result.message_id in logged and chat_jid in logged
+        assert "secret ping" not in logged and "disk full" not in logged
+    finally:
+        await client.close()
+
+
 async def test_retry_request_resends_the_message(tmp_path: Path) -> None:
     client, server, _credentials = await connected_client(tmp_path)
     try:
@@ -721,6 +821,36 @@ async def test_mark_read_sends_a_receipt(tmp_path: Path) -> None:
         await client.mark_read(event)
         receipts = server.nodes("receipt")
         assert receipts and receipts[0].attrs["type"] == "read"
+    finally:
+        await client.close()
+
+
+async def test_event_mark_read_sends_a_receipt(tmp_path: Path) -> None:
+    client, server, credentials = await connected_client(tmp_path, auto_receipts=False)
+    received: asyncio.Queue[MessageEvent] = asyncio.Queue()
+    try:
+        client.router.message()(received.put_nowait)
+        server.push(
+            incoming_text(
+                credentials.account,
+                "hi",
+                peer_identity=credentials.peer_identity,
+                one_time=credentials.one_time,
+                one_time_id=5,
+            )
+        )
+        event = await asyncio.wait_for(received.get(), timeout=5)
+        assert server.nodes("receipt") == []
+        assert event.raw is not None
+
+        await event.mark_read()
+        await event.mark_read(receipt_type="delivery")
+
+        expected = {"id": event.message_id, "to": event.raw.attrs["from"]}
+        assert [node.attrs for node in server.nodes("receipt")] == [
+            {**expected, "type": "read"},
+            {**expected, "type": "delivery"},
+        ]
     finally:
         await client.close()
 
@@ -1367,6 +1497,46 @@ async def test_send_reaction_edit_and_revoke(tmp_path: Path) -> None:
 
         await client.revoke_message(PEER, "M-1")
         assert server.nodes("message")[-1].attrs["type"] == "text"
+    finally:
+        await client.close()
+
+
+@pytest.mark.parametrize("chat", [PEER, GROUP])
+async def test_outgoing_edit_and_revoke_update_the_stored_message(
+    tmp_path: Path, chat: str
+) -> None:
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        sent = await client.send_text(chat, "helo")
+
+        await client.edit_message(chat, sent.message_id, "hello")
+        history = await client.get_chat_history(chat)
+        assert [(m.message_id, m.text) for m in history] == [(sent.message_id, "hello")]
+
+        await client.revoke_message(chat, sent.message_id)
+        history = await client.get_chat_history(chat)
+        assert [(m.message_id, m.text) for m in history] == [(sent.message_id, None)]
+
+        # Neither a late edit nor a replay of the history brings the text back.
+        await client.edit_message(chat, sent.message_id, "again")
+        await client.save_message(chat, sent.message_id, "helo", outgoing=True)
+        stored = await client.get_message(chat, sent.message_id)
+        assert stored is not None and stored.text is None
+    finally:
+        await client.close()
+
+
+async def test_outgoing_edit_and_revoke_of_a_message_that_is_not_stored(tmp_path: Path) -> None:
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        await client.edit_message(PEER, "OLD-1", "new text")
+        await client.revoke_message(PEER, "OLD-2")
+        assert await client.get_chat_history(PEER) == []
+
+        # The revoke is remembered for when the message arrives with the history.
+        await client.save_message(PEER, "OLD-2", "secret", outgoing=True)
+        stored = await client.get_message(PEER, "OLD-2")
+        assert stored is not None and stored.text is None
     finally:
         await client.close()
 

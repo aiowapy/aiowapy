@@ -185,7 +185,7 @@ it.
 | `peers` | users and groups with names |
 | `messages` | messages, `outgoing` flag, media JSON |
 | `reactions` | one row per `(chat, message, sender)` |
-| `deleted_messages` | revoked message ids |
+| `deleted_messages` | revoked message ids, kept until the chat's local history is deleted |
 | `lid_mappings` | phone-number JID → LID JID |
 | `app_state_*` | sync keys, collection versions and the local copy |
 | `groups` | cached group metadata |
