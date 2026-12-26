@@ -12,6 +12,8 @@ All notable changes to this project. The format follows
 
 ### Fixed
 
+- Protobuf varints with more than 64 bits are rejected. A tenth byte above 1 was accepted
+  and gave a value of up to 70 bits (#218).
 - `SessionStore.delete_messages()` also clears the revocation markers of the chat, so
   messages imported again afterwards keep their text and media (#195).
 - `Client.edit_message()` and `Client.revoke_message()` now change the stored original
