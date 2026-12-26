@@ -95,6 +95,13 @@ def test_decode_rejects_truncated_varint() -> None:
         decode_whisper(b"\x10\xff")
 
 
+def test_decode_rejects_varint_above_64_bits() -> None:
+    largest = b"\x10" + b"\xff" * 9 + b"\x01"
+    assert decode_whisper(largest).counter == 2**64 - 1
+    with pytest.raises(SignalProtoError, match="longer than 64 bits"):
+        decode_whisper(b"\x10" + b"\xff" * 9 + b"\x02")
+
+
 def test_decode_rejects_wrong_wire_type() -> None:
     with pytest.raises(SignalProtoError):
         decode_whisper(b"\x0e\x00")  # field 1, wire type 6: invalid
