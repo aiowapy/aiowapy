@@ -9,6 +9,8 @@ All notable changes to this project. The format follows
 ### Added
 
 - `py.typed` marker, so type checkers use the annotations of the installed package (#163).
+- `Client.delete_chat_history()` deletes the stored messages and reactions of one chat from
+  the session file. Nothing is deleted on WhatsApp (#199).
 
 ### Fixed
 
