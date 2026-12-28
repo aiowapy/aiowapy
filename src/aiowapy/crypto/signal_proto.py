@@ -80,11 +80,12 @@ def _read_varint(data: bytes, position: int) -> tuple[int, int]:
         byte = data[position]
         position += 1
         result |= (byte & 0x7F) << shift
+        # The tenth byte only has room for the highest bit of a 64-bit value.
+        if shift == 63 and byte > 1:
+            raise SignalProtoError("varint is longer than 64 bits")
         if not byte & 0x80:
             return result, position
         shift += 7
-        if shift > 63:
-            raise SignalProtoError("varint is longer than 64 bits")
 
 
 def _read_bytes(data: bytes, position: int) -> tuple[bytes, int]:
