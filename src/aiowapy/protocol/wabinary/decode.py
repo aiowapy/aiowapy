@@ -9,6 +9,12 @@ from aiowapy.protocol.wabinary import tokens
 from aiowapy.protocol.wabinary.jid import jid_encode, server_from_domain_type
 from aiowapy.protocol.wabinary.node import Node
 
+# Limits that keep a malformed frame from exhausting the Python stack, the CPU or the memory.
+MAX_NODE_DEPTH = 64
+MAX_JID_DEPTH = 8
+# A frame has a 3-byte length prefix, so an uncompressed one cannot be larger either.
+MAX_INFLATED_SIZE = 1 << 24
+
 
 class DecodeError(WapyError):
     """Frame cannot be decoded."""
@@ -47,6 +53,8 @@ class _Reader:
     def __init__(self, data: bytes) -> None:
         self._data = data
         self.index = 0
+        self._node_depth = 0
+        self._jid_depth = 0
 
     def _check(self, length: int) -> None:
         if self.index + length > len(self._data):
@@ -86,6 +94,8 @@ class _Reader:
             chars.append(_unpack(tag, (value & 0xF0) >> 4))
             chars.append(_unpack(tag, value & 0x0F))
         if start >> 7:
+            if not chars:
+                raise DecodeError("odd packed string is empty")
             chars.pop()
         return "".join(chars)
 
@@ -111,17 +121,28 @@ class _Reader:
             return self.read_bytes(self.read_int20()).decode("utf-8", errors="replace")
         if tag == tokens.BINARY_32:
             return self.read_bytes(self.read_int(4)).decode("utf-8", errors="replace")
-        if tag == tokens.JID_PAIR:
-            return self._read_jid_pair()
-        if tag == tokens.AD_JID:
-            return self._read_ad_jid()
-        if tag == tokens.FB_JID:
-            return self._read_fb_jid()
-        if tag == tokens.INTEROP_JID:
-            return self._read_interop_jid()
+        if tag in (tokens.JID_PAIR, tokens.AD_JID, tokens.FB_JID, tokens.INTEROP_JID):
+            return self._read_jid(tag)
         if tag in (tokens.HEX_8, tokens.NIBBLE_8):
             return self.read_packed(tag)
         raise DecodeError(f"invalid string tag: {tag}")
+
+    def _read_jid(self, tag: int) -> str:
+        # The parts of a JID are strings, so they can be JIDs again. An interop JID may read
+        # the same bytes twice, which takes exponential time when it is nested without a limit.
+        if self._jid_depth >= MAX_JID_DEPTH:
+            raise DecodeError("JIDs are nested too deeply")
+        self._jid_depth += 1
+        try:
+            if tag == tokens.JID_PAIR:
+                return self._read_jid_pair()
+            if tag == tokens.AD_JID:
+                return self._read_ad_jid()
+            if tag == tokens.FB_JID:
+                return self._read_fb_jid()
+            return self._read_interop_jid()
+        finally:
+            self._jid_depth -= 1
 
     def _read_jid_pair(self) -> str:
         user = self.read_string(self.read_byte())
@@ -157,7 +178,12 @@ class _Reader:
 
     def read_list(self, tag: int) -> list[Node]:
         size = self.read_list_size(tag)
-        return [self.read_node() for _ in range(size)]
+        if self._node_depth >= MAX_NODE_DEPTH:
+            raise DecodeError("nodes are nested too deeply")
+        self._node_depth += 1
+        nodes = [self.read_node() for _ in range(size)]
+        self._node_depth -= 1
+        return nodes
 
     def read_node(self) -> Node:
         list_size = self.read_list_size(self.read_byte())
@@ -185,20 +211,29 @@ class _Reader:
         return Node(tag=tag, attrs=attrs, content=content)
 
 
+def _inflate(data: bytes) -> bytes:
+    inflater = zlib.decompressobj()
+    try:
+        payload = inflater.decompress(data, MAX_INFLATED_SIZE + 1)
+    except zlib.error as exc:
+        raise DecodeError(f"failed to inflate frame: {exc}") from exc
+    if len(payload) > MAX_INFLATED_SIZE:
+        raise DecodeError(f"inflated frame is larger than {MAX_INFLATED_SIZE} bytes")
+    if not inflater.eof:
+        raise DecodeError("failed to inflate frame: incomplete zlib stream")
+    return payload
+
+
 def decode_uncompressed(payload: bytes) -> Node:
     return _Reader(payload).read_node()
 
 
 def decode_node(frame: bytes) -> Node:
-    """Decode a frame: inflate zlib when flag 0x02 is set, otherwise strip the leading byte."""
+    """Decode a frame: inflate zlib when flag 0x02 is set, otherwise strip the leading byte.
+
+    Raises DecodeError when the frame is malformed.
+    """
     if not frame:
         raise DecodeError("empty frame")
-    flag = frame[0]
-    if flag & 0x02:
-        try:
-            payload = zlib.decompress(frame[1:])
-        except zlib.error as exc:
-            raise DecodeError(f"failed to inflate frame: {exc}") from exc
-    else:
-        payload = frame[1:]
+    payload = _inflate(frame[1:]) if frame[0] & 0x02 else frame[1:]
     return decode_uncompressed(payload)
