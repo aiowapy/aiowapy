@@ -74,6 +74,10 @@ Edits update the stored row; revokes blank its text and media and mark it delete
 applies to your own edits and revokes as well as incoming ones. Only incoming ones produce
 `EditEvent` and `RevokeEvent`.
 
+`revoke_message()` asks WhatsApp to delete one message for everyone in the chat. To clear
+only your local copy of a whole chat, without sending anything, use
+[`delete_chat_history()`](storage.md#delete-the-history-of-a-chat).
+
 ## Message types in the stanza
 
 The `type` attribute of `<message>` is set per content: `text`, `reaction`, `image`,

@@ -816,6 +816,15 @@ class Client:
         row = await self._require_store().get_message(chat_jid, message_id)
         return None if row is None else self._stored_message(row)
 
+    async def delete_chat_history(self, chat_jid: str) -> None:
+        """Delete the messages and reactions of one chat from the session file.
+
+        The contact or group stays in the session file with its names. Nothing is sent to
+        WhatsApp: the conversation stays on the phone and with the other side. Use
+        `revoke_message()` to delete one message for everyone.
+        """
+        await self._require_store().delete_messages(chat_jid)
+
     async def get_chats(self, limit: int = 100) -> list[Peer]:
         rows = await self._require_store().list_chats(limit=limit)
         return [self._peer(row) for row in rows]

@@ -516,6 +516,42 @@ async def test_save_message_preserves_existing_peer_names(tmp_path: Path) -> Non
         await client.close()
 
 
+async def test_delete_chat_history_clears_only_that_chat(tmp_path: Path) -> None:
+    client, server, _credentials = await connected_client(tmp_path)
+    try:
+        await client.save_contact(PEER, "Alice", phone="492222222222")
+        for chat in (PEER, GROUP):
+            await client.save_message(chat, "M1", "hello", timestamp=10)
+            await client.save_message(chat, "M2", "bye", timestamp=20, outgoing=True)
+            await client._require_store().set_reaction(chat, "M1", PEER, "\U0001f44d")
+        sent_before = len(server.sent)
+
+        await client.delete_chat_history(PEER)
+
+        assert await client.get_chat_history(PEER) == []
+        assert await client.reactions(PEER, "M1") == []
+        peer = await client.get_chat(PEER)
+        assert peer is not None
+        assert peer.name == "Alice" and peer.phone == "492222222222"
+        assert peer.total_messages == 0 and peer.last_message_at is None
+
+        assert [item.message_id for item in await client.get_chat_history(GROUP)] == ["M2", "M1"]
+        assert await client.reactions(GROUP, "M1") == [(PEER, "\U0001f44d")]
+        assert len(server.sent) == sent_before
+
+        await client.delete_chat_history("unknown@s.whatsapp.net")
+        await client.save_message(PEER, "M1", "hello again", timestamp=30)
+        assert [item.text for item in await client.get_chat_history(PEER)] == ["hello again"]
+    finally:
+        await client.close()
+
+
+async def test_delete_chat_history_without_connection_fails(tmp_path: Path) -> None:
+    client = Client(tmp_path / "bot.session")
+    with pytest.raises(ClientError, match="the client is not connected"):
+        await client.delete_chat_history(PEER)
+
+
 async def test_contact_names_and_user_listing(tmp_path: Path) -> None:
     client, server, credentials = await connected_client(tmp_path)
     received: asyncio.Queue[MessageEvent] = asyncio.Queue()

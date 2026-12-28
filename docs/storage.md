@@ -119,6 +119,21 @@ You can write rows yourself — useful for importing an export or seeding a bot:
 await client.save_message(chat_jid, message_id, "hello", sender_jid=jid, timestamp=now)
 ```
 
+### Delete the history of a chat
+
+```python
+await client.delete_chat_history(chat_jid)
+```
+
+This deletes the stored messages and reactions of that chat from the session file. The
+contact or group itself stays, so `get_chat()` still returns it with its names and
+`total_messages == 0`.
+
+The deletion is **local only**. It does not delete the conversation on WhatsApp servers, on
+your phone or for the other side, and a later [history sync](#history-sync) can store the
+messages again. To delete a message for everyone, use
+[`revoke_message()`](messages.md#edit-and-delete).
+
 ## Reactions
 
 ```python
