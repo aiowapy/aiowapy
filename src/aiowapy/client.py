@@ -6,7 +6,7 @@ import json
 import logging
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -71,6 +71,7 @@ from aiowapy.protocol.messages import (
     encode_media,
     encode_reaction,
     encode_revoke,
+    normalize_mentions,
 )
 from aiowapy.protocol.prekeys import pack_key_pair
 from aiowapy.protocol.presence import (
@@ -535,14 +536,15 @@ class Client:
         text: str,
         *,
         quote: str | None = None,
+        mentions: Iterable[str] = (),
         wait_for_message: bool = True,
     ) -> SendResult:
         """Send text; `quote` is the id of a message to reply to."""
         if not text:
             raise ClientError("text must not be empty")
-        payload = _encode_text_payload(text)
-        if quote is not None:
-            payload = _encode_text_payload(text, await self._quote_ref(jid, quote))
+        normalized_mentions = normalize_mentions(mentions)
+        quote_ref = await self._quote_ref(jid, quote) if quote is not None else None
+        payload = _encode_text_payload(text, quote_ref, mentions=normalized_mentions)
         return await self._deliver(
             jid,
             payload,
@@ -586,13 +588,19 @@ class Client:
         )
 
     async def edit_message(
-        self, chat_jid: str, message_id: str, text: str, *, wait_for_message: bool = True
+        self,
+        chat_jid: str,
+        message_id: str,
+        text: str,
+        *,
+        mentions: Iterable[str] = (),
+        wait_for_message: bool = True,
     ) -> SendResult:
         if not text:
             raise ClientError("text must not be empty")
         return await self._deliver(
             chat_jid,
-            encode_edit(chat_jid, message_id, text),
+            encode_edit(chat_jid, message_id, text, mentions=mentions),
             message_type="text",
             wait_for_message=wait_for_message,
         )
@@ -612,13 +620,18 @@ class Client:
         return [(str(row["sender_jid"]), str(row["text"])) for row in rows]
 
     async def send_group_text(
-        self, group_jid: str, text: str, *, wait_for_message: bool = True
+        self,
+        group_jid: str,
+        text: str,
+        *,
+        mentions: Iterable[str] = (),
+        wait_for_message: bool = True,
     ) -> SendResult:
         if not text:
             raise ClientError("text must not be empty")
         return await self._deliver(
             group_jid,
-            _encode_text_payload(text),
+            _encode_text_payload(text, mentions=mentions),
             message_type="text",
             wait_for_message=wait_for_message,
         )
@@ -635,9 +648,11 @@ class Client:
         seconds: int | None = None,
         width: int | None = None,
         height: int | None = None,
+        mentions: Iterable[str] = (),
         wait_for_message: bool = True,
     ) -> SendResult:
         """Encrypt, upload and send an attachment (image, video, audio or document)."""
+        normalized_mentions = normalize_mentions(mentions)
         info = await self._require_media().upload(
             data,
             media_type,
@@ -650,7 +665,7 @@ class Client:
         )
         return await self._deliver(
             jid,
-            encode_media(info),
+            encode_media(info, mentions=normalized_mentions),
             message_type=media_type,
             wait_for_message=wait_for_message,
         )
@@ -662,6 +677,7 @@ class Client:
         *,
         caption: str | None = None,
         mime_type: MimeTypeLike | None = None,
+        mentions: Iterable[str] = (),
         wait_for_message: bool = True,
     ) -> SendResult:
         return await self.send_media(
@@ -670,6 +686,7 @@ class Client:
             MEDIA_IMAGE,
             caption=caption,
             mime_type=mime_type,
+            mentions=mentions,
             wait_for_message=wait_for_message,
         )
 
@@ -681,6 +698,7 @@ class Client:
         caption: str | None = None,
         seconds: int | None = None,
         mime_type: MimeTypeLike | None = None,
+        mentions: Iterable[str] = (),
         wait_for_message: bool = True,
     ) -> SendResult:
         return await self.send_media(
@@ -690,6 +708,7 @@ class Client:
             caption=caption,
             seconds=seconds,
             mime_type=mime_type,
+            mentions=mentions,
             wait_for_message=wait_for_message,
         )
 
@@ -721,6 +740,7 @@ class Client:
         file_name: str,
         mime_type: MimeTypeLike = "application/octet-stream",
         caption: str | None = None,
+        mentions: Iterable[str] = (),
         wait_for_message: bool = True,
     ) -> SendResult:
         return await self.send_media(
@@ -730,6 +750,7 @@ class Client:
             file_name=file_name,
             mime_type=mime_type,
             caption=caption,
+            mentions=mentions,
             wait_for_message=wait_for_message,
         )
 
@@ -1195,6 +1216,7 @@ class Client:
                 timestamp=received.timestamp,
                 from_me=received.sender_jid == (self.info.jid if self.info else None),
                 raw=node,
+                mentions=received.parsed.mentions if received.parsed is not None else (),
                 _client=self,
             )
         )
@@ -1265,6 +1287,7 @@ class Client:
                     message_id=protocol.message_id,
                     text=protocol.text,
                     timestamp=received.timestamp,
+                    mentions=protocol.mentions,
                 )
             )
 
@@ -1490,7 +1513,12 @@ def default_mime_type(media_type: MediaTypeLike) -> str:
     return _DEFAULT_MIME.get(media_type, "application/octet-stream")
 
 
-def _encode_text_payload(text: str, quote: QuoteRef | None = None) -> bytes:
+def _encode_text_payload(
+    text: str,
+    quote: QuoteRef | None = None,
+    *,
+    mentions: Iterable[str] = (),
+) -> bytes:
     from aiowapy.protocol.messages import encode_text
 
-    return encode_text(text, quote=quote)
+    return encode_text(text, quote=quote, mentions=mentions)

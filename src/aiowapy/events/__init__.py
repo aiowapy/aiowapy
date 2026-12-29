@@ -27,6 +27,7 @@ class EditEvent:
     text: str | None
     timestamp: int | None = None
     raw: Node | None = None
+    mentions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

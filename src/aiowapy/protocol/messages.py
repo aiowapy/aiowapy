@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from aiowapy.errors import WapyError
@@ -26,6 +27,7 @@ from aiowapy.protocol.media import (
 )
 from aiowapy.protocol.stream import children
 from aiowapy.protocol.wabinary import Node
+from aiowapy.protocol.wabinary.jid import jid_decode, jid_encode
 
 FIELD_CONVERSATION = 1
 FIELD_SKDM = 2
@@ -33,6 +35,8 @@ FIELD_EXTENDED_TEXT = 6
 FIELD_PROTOCOL = 12
 FIELD_REACTION = 46
 FIELD_QUOTED_CONTEXT = 17
+FIELD_CONTEXT_MENTIONED_JID = 15
+_MENTION_SERVERS = frozenset({"s.whatsapp.net", "lid"})
 FIELD_PROTOCOL_KEY = 1
 FIELD_PROTOCOL_TYPE = 2
 FIELD_PROTOCOL_EDITED = 14
@@ -79,6 +83,53 @@ class ParsedProtocol:
     message_id: str
     text: str | None = None
     raw: bytes = b""
+    mentions: tuple[str, ...] = ()
+
+
+def _mention_jid(raw: str) -> str | None:
+    """The user JID without its device; None when `raw` is not a phone or LID user."""
+    decoded = jid_decode(raw)
+    if (
+        decoded is None
+        or not decoded.user
+        or decoded.agent is not None
+        or any(ch.isspace() for ch in decoded.user)
+        or decoded.server not in _MENTION_SERVERS
+    ):
+        return None
+    return jid_encode(decoded.user, decoded.server)
+
+
+def normalize_mentions(mentions: Iterable[str]) -> tuple[str, ...]:
+    """Validate and normalise mentioned user JIDs, preserving order without duplicates."""
+    if isinstance(mentions, (str, bytes, bytearray)):
+        raise MessageError("mentions must be an iterable of JIDs, not a string")
+    result: list[str] = []
+    for raw in mentions:
+        if not isinstance(raw, str):
+            raise MessageError(f"mention JID must be a string, got {type(raw).__name__}")
+        jid = _mention_jid(raw)
+        if jid is None:
+            raise MessageError(f"mention must be a user JID (phone or LID): {raw!r}")
+        result.append(jid)
+    return tuple(dict.fromkeys(result))
+
+
+def _encode_context_info(
+    *,
+    quote: QuoteRef | None = None,
+    mentions: tuple[str, ...] = (),
+) -> bytes:
+    context = b""
+    if quote is not None:
+        context += bytes_field(1, quote.message_id.encode("utf-8"))
+        context += bytes_field(2, quote.sender_jid.encode("utf-8"))
+        if quote.text:
+            context += bytes_field(3, bytes_field(1, quote.text.encode("utf-8")))
+        context += bytes_field(4, quote.chat_jid.encode("utf-8"))
+    for jid in mentions:
+        context += bytes_field(FIELD_CONTEXT_MENTIONED_JID, jid.encode("utf-8"))
+    return context
 
 
 def _message_key(jid: str, message_id: str, *, participant: str | None = None) -> bytes:
@@ -88,17 +139,19 @@ def _message_key(jid: str, message_id: str, *, participant: str | None = None) -
     return body
 
 
-def encode_text(text: str, *, quote: QuoteRef | None = None) -> bytes:
-    """Plain text as a `Message` protobuf, optionally replying to another message."""
+def encode_text(
+    text: str,
+    *,
+    quote: QuoteRef | None = None,
+    mentions: Iterable[str] = (),
+) -> bytes:
+    """Plain text as a `Message` protobuf, optionally replying or mentioning users."""
     if not text:
         raise MessageError("text must not be empty")
+    normalized_mentions = normalize_mentions(mentions)
     body = bytes_field(1, text.encode("utf-8"))
-    if quote is not None:
-        context = bytes_field(1, quote.message_id.encode("utf-8"))
-        context += bytes_field(2, quote.sender_jid.encode("utf-8"))
-        if quote.text:
-            context += bytes_field(3, bytes_field(1, quote.text.encode("utf-8")))
-        context += bytes_field(4, quote.chat_jid.encode("utf-8"))
+    if quote is not None or normalized_mentions:
+        context = _encode_context_info(quote=quote, mentions=normalized_mentions)
         body += bytes_field(FIELD_QUOTED_CONTEXT, context)
         return bytes_field(FIELD_EXTENDED_TEXT, body)
     if len(text) <= 256:
@@ -122,11 +175,23 @@ def encode_reaction(
     return bytes_field(FIELD_REACTION, body)
 
 
-def encode_edit(chat_jid: str, message_id: str, new_text: str) -> bytes:
+def encode_edit(
+    chat_jid: str,
+    message_id: str,
+    new_text: str,
+    *,
+    mentions: Iterable[str] = (),
+) -> bytes:
     """Replace the text of a message we sent."""
+    normalized_mentions = normalize_mentions(mentions)
+    edited = (
+        encode_text(new_text, mentions=normalized_mentions)
+        if normalized_mentions
+        else bytes_field(1, new_text.encode("utf-8"))
+    )
     protocol = bytes_field(FIELD_PROTOCOL_KEY, _message_key(chat_jid, message_id))
     protocol += varint_field_explicit(FIELD_PROTOCOL_TYPE, PROTOCOL_MESSAGE_EDIT)
-    protocol += bytes_field(FIELD_PROTOCOL_EDITED, bytes_field(1, new_text.encode("utf-8")))
+    protocol += bytes_field(FIELD_PROTOCOL_EDITED, edited)
     return bytes_field(FIELD_PROTOCOL, protocol)
 
 
@@ -146,12 +211,17 @@ def _text_field(field: int, value: str | None) -> bytes:
     return bytes_field(field, value.encode("utf-8")) if value else b""
 
 
-def encode_media(info: MediaInfo) -> bytes:
+def encode_media(info: MediaInfo, *, mentions: Iterable[str] = ()) -> bytes:
     """Wrap a media description into the matching `Message` field."""
     field = MESSAGE_FIELDS.get(info.media_type)
     if field is None:
         raise MessageError(f"unsupported media type: {info.media_type!r}")
+    normalized_mentions = normalize_mentions(mentions)
     body = _encode_media_body(info)
+    if normalized_mentions:
+        body += bytes_field(
+            FIELD_QUOTED_CONTEXT, _encode_context_info(mentions=normalized_mentions)
+        )
     return bytes_field(field, body)
 
 
@@ -259,6 +329,7 @@ class ParsedMessage:
     quote: ParsedQuote | None = None
     reaction: ParsedReaction | None = None
     protocol: ParsedProtocol | None = None
+    mentions: tuple[str, ...] = ()
 
 
 _MEDIA_FIELDS = {
@@ -279,9 +350,15 @@ def parse_message(payload: bytes) -> ParsedMessage:
     if extended:
         inner = parse_fields(first_bytes(fields, FIELD_EXTENDED_TEXT))
         text = first_bytes(inner, 1)
-        quote = _parse_quote(_maybe_bytes(inner, FIELD_QUOTED_CONTEXT))
+        context = _maybe_bytes(inner, FIELD_QUOTED_CONTEXT)
+        quote = _parse_quote(context)
+        mentions = _parse_mentions(context)
         if text:
-            return ParsedMessage(text=text.decode("utf-8", errors="replace"), quote=quote)
+            return ParsedMessage(
+                text=text.decode("utf-8", errors="replace"),
+                quote=quote,
+                mentions=mentions,
+            )
 
     reaction = _maybe_bytes(fields, FIELD_REACTION)
     if reaction:
@@ -321,12 +398,15 @@ def parse_message(payload: bytes) -> ParsedMessage:
     for number, media_type in _MEDIA_FIELDS.items():
         raw = fields.get(number)
         if raw:
-            return ParsedMessage(media=_parse_media_body(first_bytes(fields, number), media_type))
+            body_fields = parse_fields(first_bytes(fields, number))
+            return ParsedMessage(
+                media=_parse_media_body(body_fields, media_type),
+                mentions=_parse_mentions(_maybe_bytes(body_fields, FIELD_QUOTED_CONTEXT)),
+            )
     return ParsedMessage()
 
 
-def _parse_media_body(body: bytes, media_type: str) -> MediaInfo:
-    fields = parse_fields(body)
+def _parse_media_body(fields: dict[int, list[object]], media_type: str) -> MediaInfo:
     if media_type == MEDIA_IMAGE:
         return MediaInfo(
             media_type=MEDIA_IMAGE,
@@ -417,11 +497,15 @@ def _parse_protocol(protocol: bytes) -> ParsedProtocol | None:
         )
     if kind == PROTOCOL_MESSAGE_EDIT:
         edited = parse_fields(_maybe_bytes(inner, FIELD_PROTOCOL_EDITED) or b"")
-        text = first_bytes(edited, 1) or first_bytes(parse_fields(first_bytes(edited, 6)), 1)
+        extended = _maybe_bytes(edited, FIELD_EXTENDED_TEXT)
+        extended_fields = parse_fields(extended) if extended else {}
+        text = first_bytes(edited, 1) or first_bytes(extended_fields, 1)
+        mentions = _parse_mentions(_maybe_bytes(extended_fields, FIELD_QUOTED_CONTEXT))
         return ParsedProtocol(
             kind="edit",
             message_id=message_id,
             text=text.decode("utf-8", errors="replace") if text else None,
+            mentions=mentions,
         )
     return None
 
@@ -429,17 +513,38 @@ def _parse_protocol(protocol: bytes) -> ParsedProtocol | None:
 def _parse_quote(context: bytes | None) -> ParsedQuote | None:
     if not context:
         return None
-    inner = parse_fields(context)
-    message_id = first_bytes(inner, 1).decode("utf-8", errors="replace")
-    if not message_id:
+    try:
+        inner = parse_fields(context)
+        message_id = first_bytes(inner, 1).decode("utf-8", errors="replace")
+        if not message_id:
+            return None
+        quoted = parse_fields(_maybe_bytes(inner, 3) or b"")
+        text = first_bytes(quoted, 1) or first_bytes(parse_fields(first_bytes(quoted, 6)), 1)
+    except ProtobufError:
         return None
-    quoted = parse_fields(_maybe_bytes(inner, 3) or b"")
-    text = first_bytes(quoted, 1) or first_bytes(parse_fields(first_bytes(quoted, 6)), 1)
     return ParsedQuote(
         message_id=message_id,
         sender_jid=_maybe_text(inner, 2),
         text=text.decode("utf-8", errors="replace") if text else None,
     )
+
+
+def _parse_mentions(context: bytes | None) -> tuple[str, ...]:
+    if not context:
+        return ()
+    try:
+        inner = parse_fields(context)
+    except ProtobufError:
+        return ()
+    result: list[str] = []
+    for raw in _all_bytes(inner, FIELD_CONTEXT_MENTIONED_JID):
+        try:
+            jid = _mention_jid(raw.decode("utf-8"))
+        except UnicodeDecodeError:
+            continue
+        if jid is not None:
+            result.append(jid)
+    return tuple(dict.fromkeys(result))
 
 
 def _maybe_text(fields: dict[int, list[object]], number: int) -> str | None:

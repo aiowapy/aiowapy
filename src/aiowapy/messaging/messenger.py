@@ -17,7 +17,7 @@ still be delivered.
 from __future__ import annotations
 
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -82,8 +82,17 @@ class Messenger:
         self._ack_timeout = ack_timeout
         self._new_id = id_factory or _default_message_id
 
-    async def send_text(self, jid: str, text: str, *, wait_for_message: bool = True) -> SendResult:
-        return await self.send_payload(jid, encode_text(text), wait_for_message=wait_for_message)
+    async def send_text(
+        self,
+        jid: str,
+        text: str,
+        *,
+        mentions: Iterable[str] = (),
+        wait_for_message: bool = True,
+    ) -> SendResult:
+        return await self.send_payload(
+            jid, encode_text(text, mentions=mentions), wait_for_message=wait_for_message
+        )
 
     async def send_payload(
         self,
