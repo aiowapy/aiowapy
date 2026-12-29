@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import FrozenInstanceError, asdict, fields
 from pathlib import Path
 from typing import Any
@@ -32,19 +33,18 @@ class RecordingClient:
         text: str,
         *,
         quote: str | None = None,
+        mentions: Iterable[str] = (),
         wait_for_message: bool = True,
     ) -> SendResult:
-        self.calls.append(
-            (
-                "send_text",
-                {
-                    "jid": jid,
-                    "text": text,
-                    "quote": quote,
-                    "wait_for_message": wait_for_message,
-                },
-            )
-        )
+        call: dict[str, Any] = {
+            "jid": jid,
+            "text": text,
+            "quote": quote,
+            "wait_for_message": wait_for_message,
+        }
+        if mentions != ():
+            call["mentions"] = mentions
+        self.calls.append(("send_text", call))
         if self.fail_with is not None:
             raise self.fail_with
         return SendResult(message_id="out-text-1", sent=(jid,), failed=(), acked=True)
@@ -295,13 +295,23 @@ async def test_two_independent_clients_bind_per_event(
     calls_b: list[tuple[str, str, str | None]] = []
 
     async def fake_send_a(
-        jid: str, text: str, *, quote: str | None = None, wait_for_message: bool = True
+        jid: str,
+        text: str,
+        *,
+        quote: str | None = None,
+        mentions: Iterable[str] = (),
+        wait_for_message: bool = True,
     ) -> SendResult:
         calls_a.append((jid, text, quote))
         return SendResult(message_id="a-out", sent=(jid,), failed=(), acked=True)
 
     async def fake_send_b(
-        jid: str, text: str, *, quote: str | None = None, wait_for_message: bool = True
+        jid: str,
+        text: str,
+        *,
+        quote: str | None = None,
+        mentions: Iterable[str] = (),
+        wait_for_message: bool = True,
     ) -> SendResult:
         calls_b.append((jid, text, quote))
         return SendResult(message_id="b-out", sent=(jid,), failed=(), acked=True)
@@ -362,3 +372,43 @@ async def test_two_independent_clients_bind_per_event(
     assert res_b.message_id == "b-out"
     assert calls_a == [(USER_JID, "pong from a", "id-a")]
     assert calls_b == [(GROUP_JID, "hello from b", None)]
+
+
+async def test_answer_and_reply_forward_mentions() -> None:
+    client = RecordingClient()
+    event = MessageEvent(
+        chat_jid=GROUP_JID,
+        sender_jid=SENDER_JID,
+        message_id="grp-1",
+        text="hello",
+        mentions=(USER_JID,),
+        _client=client,
+    )
+    assert event.mentions == (USER_JID,)
+    assert MessageEvent(USER_JID, USER_JID, "m1", "hi").mentions == ()
+
+    await event.answer("ping", mentions=[SENDER_JID])
+    await event.reply("pong", mentions=(USER_JID, SENDER_JID))
+
+    assert client.calls == [
+        (
+            "send_text",
+            {
+                "jid": GROUP_JID,
+                "text": "ping",
+                "quote": None,
+                "mentions": [SENDER_JID],
+                "wait_for_message": True,
+            },
+        ),
+        (
+            "send_text",
+            {
+                "jid": GROUP_JID,
+                "text": "pong",
+                "quote": "grp-1",
+                "mentions": (USER_JID, SENDER_JID),
+                "wait_for_message": True,
+            },
+        ),
+    ]

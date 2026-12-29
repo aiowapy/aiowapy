@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import weakref
+from collections.abc import Iterable
 from dataclasses import InitVar, dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
@@ -19,6 +20,7 @@ class _MessageClient(Protocol):
         text: str,
         *,
         quote: str | None = None,
+        mentions: Iterable[str] = (),
         wait_for_message: bool = True,
     ) -> SendResult: ...
 
@@ -57,6 +59,7 @@ class MessageEvent:
     from_me: bool = False
     sender_key: bool = False
     raw: Node | None = None
+    mentions: tuple[str, ...] = field(default=(), kw_only=True)
     _client: InitVar[_MessageClient | None] = field(default=None, kw_only=True)
 
     def __post_init__(self, _client: _MessageClient | None) -> None:
@@ -74,20 +77,34 @@ class MessageEvent:
             "MessageEvent is not bound to a client; construct it via Client or pass _client"
         )
 
-    async def answer(self, text: str, *, wait_for_message: bool = True) -> SendResult:
+    async def answer(
+        self,
+        text: str,
+        *,
+        mentions: Iterable[str] = (),
+        wait_for_message: bool = True,
+    ) -> SendResult:
         """Send a text message to the same chat without quoting this message."""
         return await self._require_client().send_text(
             self.chat_jid,
             text,
+            mentions=mentions,
             wait_for_message=wait_for_message,
         )
 
-    async def reply(self, text: str, *, wait_for_message: bool = True) -> SendResult:
+    async def reply(
+        self,
+        text: str,
+        *,
+        mentions: Iterable[str] = (),
+        wait_for_message: bool = True,
+    ) -> SendResult:
         """Send a text message to the same chat quoting this message."""
         return await self._require_client().send_text(
             self.chat_jid,
             text,
             quote=self.message_id,
+            mentions=mentions,
             wait_for_message=wait_for_message,
         )
 

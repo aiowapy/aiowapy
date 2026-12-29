@@ -1978,3 +1978,105 @@ def test_session_path_rejects_existing_directory(tmp_path: Path, session_arg: st
     assert existing_dir.is_dir()
     assert (existing_dir.stat().st_mode & 0o777) == before_mode
     assert marker.read_text(encoding="utf-8") == "preserve me"
+
+
+async def test_group_mentions_outgoing_incoming_and_retry(tmp_path: Path) -> None:
+    from aiowapy.crypto.sender_key import SenderKeyState, distribution_message, encrypt
+    from aiowapy.protocol.messages import (
+        MessageError,
+        encode_sender_key_distribution,
+        group_enc_node,
+        parse_message,
+    )
+
+    lid = "123456789012345@lid"
+    credentials = generate_credentials()
+    server = FakeServer()
+    media = FakeMediaTransport()
+    path = tmp_path / "bot.session"
+    await seeded_store(path, credentials)
+    store = SessionStore(path)
+    await store.open()
+    one_time = generate_keypair()
+    await store.add_prekeys([(5, pack_key_pair(one_time.private, one_time.public))])
+    await store.close()
+
+    client = Client(
+        path,
+        transport_factory=lambda: server,
+        media_transport=media,
+        auto_receipts=False,
+    )
+    server.push(Node(tag="success", attrs={"jid": ME}))
+    await asyncio.wait_for(client.connect(), timeout=5)
+    received: asyncio.Queue[MessageEvent] = asyncio.Queue()
+    try:
+        client.router.message()(received.put_nowait)
+
+        # Outgoing text, quoted reply, send_group_text, and media captions preserve mentions.
+        await client.save_message(GROUP, "ORIG-1", "hello", sender_jid=PEER, timestamp=100)
+        res_text = await client.send_text(GROUP, "hi @peer", mentions=[PEER_DEVICE, lid])
+        res_reply = await client.send_text(
+            GROUP, "reply @peer", quote="ORIG-1", mentions=[PEER_DEVICE]
+        )
+        res_group = await client.send_group_text(GROUP, "team @peer", mentions=[PEER])
+        res_img = await client.send_image(
+            GROUP, b"img", caption="pic @peer", mentions=[PEER_DEVICE]
+        )
+        res_vid = await client.send_video(GROUP, b"vid", caption="vid @peer", mentions=[lid])
+        res_doc = await client.send_document(
+            GROUP, b"doc", file_name="a.txt", caption="doc @peer", mentions=[PEER_DEVICE, lid]
+        )
+
+        parsed_text = parse_message(client._outbox[res_text.message_id].payload)
+        assert parsed_text.mentions == (PEER, lid)
+        assert parsed_text.quote is None
+
+        parsed_reply = parse_message(client._outbox[res_reply.message_id].payload)
+        assert parsed_reply.mentions == (PEER,)
+        assert parsed_reply.quote is not None and parsed_reply.quote.message_id == "ORIG-1"
+
+        assert parse_message(client._outbox[res_group.message_id].payload).mentions == (PEER,)
+        assert parse_message(client._outbox[res_img.message_id].payload).mentions == (PEER,)
+        assert parse_message(client._outbox[res_vid.message_id].payload).mentions == (lid,)
+        assert parse_message(client._outbox[res_doc.message_id].payload).mentions == (PEER, lid)
+
+        # Bare string or invalid mention fails before any upload or send.
+        uploads_before = len(media.posts)
+        with pytest.raises(MessageError):
+            await client.send_image(GROUP, b"img", caption="bad", mentions=PEER)  # type: ignore[arg-type]
+        assert len(media.posts) == uploads_before
+
+        # Incoming group message carries parsed mentions on MessageEvent.
+        sender_state = SenderKeyState.create(key_id=7)
+        skdm = encode_sender_key_distribution(GROUP, distribution_message(sender_state))
+        peer_kp = generate_keypair()
+        state = initiator_session(
+            peer_kp,
+            credentials.identity_public,
+            credentials.signed_pre_key.key_pair.public,
+            one_time.public,
+            signed_pre_key_id=credentials.signed_pre_key.key_id,
+            pre_key_id=5,
+        )
+        envelope = prekey_message(state, signal_encrypt(state, skdm), registration_id=9)
+        body = encode_text("ping @me", mentions=[ME, lid])
+        server.push(
+            Node(
+                tag="message",
+                attrs={"id": "G-MENTION", "from": GROUP, "participant": PEER, "t": "1700000002"},
+                content=[
+                    Node(
+                        tag="enc",
+                        attrs={"v": "2", "type": "pkmsg", "jid": PEER_DEVICE},
+                        content=envelope,
+                    ),
+                    group_enc_node(encrypt(sender_state, body)),
+                ],
+            )
+        )
+        event = await asyncio.wait_for(received.get(), timeout=5)
+        assert event.text == "ping @me"
+        assert event.mentions == ("491111111111@s.whatsapp.net", lid)
+    finally:
+        await client.close()

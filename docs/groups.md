@@ -9,11 +9,14 @@ device, attached to the same stanza.
 
 ```python
 await client.send_text("120363000000000001@g.us", "hello everyone")
-await client.send_image(group_jid, data, caption="look")
+await client.send_text(group_jid, "hi @492222222222", mentions=["492222222222@s.whatsapp.net"])
+await client.send_image(group_jid, data, caption="look @492222222222", mentions=[user_jid])
 ```
 
 Nothing special is needed: `send_text`/`send_media` detect `@g.us` and switch to the
-group pipeline. Under the hood one stanza contains:
+group pipeline. Passing `mentions` attaches `ContextInfo.mentionedJid` with normalised
+user JIDs (phone or LID, device suffix stripped, duplicates removed). Under the hood one
+stanza contains:
 
 - `<participants>` with one `<enc type="pkmsg">` per member device (the SKDM),
 - a single `<enc type="skmsg">` with the encrypted body,
@@ -72,7 +75,8 @@ sender. The library:
 1. decrypts the pairwise `<enc>` entries, which carry the sender key distribution,
 2. stores the sender key under `(group, sender)`,
 3. decrypts the `<enc type="skmsg">` payload,
-4. dispatches `MessageEvent` with `chat_jid` = group and `sender_jid` = participant.
+4. dispatches `MessageEvent` with `chat_jid` = group, `sender_jid` = participant, and
+   `mentions` set to the tuple of mentioned user JIDs (empty when none are present).
 
 Out-of-order delivery is handled: skipped iterations are cached and replayed, up to 2000
 messages ahead. A message older than the chain is rejected.

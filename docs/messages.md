@@ -53,6 +53,21 @@ The quoted message is looked up in the session file, so its text, sender and id 
 attached as `ContextInfo`. A reply to a message the bot never saw still works, just
 without the quoted body.
 
+## Mentions
+
+```python
+await client.send_text(group_jid, "hi @491234567890", mentions=["491234567890@s.whatsapp.net"])
+await client.send_image(group_jid, data, caption="look @491234567890", mentions=[user_jid])
+await event.reply("got it @491234567890", mentions=[event.sender_jid])
+```
+
+Pass `mentions` as an iterable of user JIDs (phone `@s.whatsapp.net` or LID `@lid`) to
+`send_text()`, `send_group_text()`, `edit_message()`, `send_media()`, `send_image()`,
+`send_video()`, `send_document()`, `MessageEvent.answer()`, or `MessageEvent.reply()`.
+Device suffixes are stripped and duplicates are removed while preserving order; passing a
+bare string or a non-user JID raises `MessageError`. When combined with `quote=`, both
+share a single `ContextInfo`. Incoming mentions are exposed as `event.mentions`.
+
 ## Reactions
 
 ```python

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict
 from typing import Protocol
 
@@ -259,10 +259,17 @@ class GroupSender:
         self._new_id = id_factory or _default_message_id
 
     async def send_text(
-        self, group_jid: str, text: str, *, wait_for_message: bool = True
+        self,
+        group_jid: str,
+        text: str,
+        *,
+        mentions: Iterable[str] = (),
+        wait_for_message: bool = True,
     ) -> SendResult:
         return await self.send_payload(
-            group_jid, encode_text(text), wait_for_message=wait_for_message
+            group_jid,
+            encode_text(text, mentions=mentions),
+            wait_for_message=wait_for_message,
         )
 
     async def send_payload(
