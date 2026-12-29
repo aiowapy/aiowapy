@@ -46,6 +46,18 @@ MimeTypeLiteral = Literal[
 MimeTypeLike = MimeType | MimeTypeLiteral | str
 
 
+class ReceiptType(StrEnum):
+    """Receipt types you can send. Retry receipts are built separately."""
+
+    DELIVERY = "delivery"
+    READ = "read"
+
+
+ReceiptTypeLiteral = Literal["delivery", "read"]
+# No ``str`` here: any other value is rejected when the receipt is built.
+ReceiptTypeLike = ReceiptType | ReceiptTypeLiteral
+
+
 def normalize_media_type(value: str) -> MediaType | str:
     """Return the matching ``MediaType`` for known wire strings, leaving unknown values intact."""
     if isinstance(value, MediaType):
@@ -60,5 +72,8 @@ __all__ = [
     "MimeType",
     "MimeTypeLike",
     "MimeTypeLiteral",
+    "ReceiptType",
+    "ReceiptTypeLike",
+    "ReceiptTypeLiteral",
     "normalize_media_type",
 ]

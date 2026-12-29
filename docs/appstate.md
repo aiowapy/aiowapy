@@ -53,7 +53,7 @@ Both methods are about "read", but they work on different layers:
 | | `mark_read` | `mark_chat_read` |
 |---|---|---|
 | What it sends | a receipt for one specific message node | a synchronized chat-state patch |
-| Signature | `mark_read(event, *, receipt_type=RECEIPT_READ)` | `mark_chat_read(chat_jid, read=True)` |
+| Signature | `mark_read(event, *, receipt_type=ReceiptType.READ)` | `mark_chat_read(chat_jid, read=True)` |
 | Input | a live `MessageEvent` with its original node | a chat JID |
 | Returns | `None` | the new app-state version (`int`) |
 

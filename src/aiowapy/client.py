@@ -13,7 +13,7 @@ from typing import Any
 
 from aiowapy.creds import DeviceCredentials, generate_credentials
 from aiowapy.crypto.primitives import generate_keypair
-from aiowapy.enums import MediaTypeLike, MimeTypeLike
+from aiowapy.enums import MediaTypeLike, MimeTypeLike, ReceiptType, ReceiptTypeLike
 from aiowapy.errors import WapyError
 from aiowapy.events import (
     AnyEvent,
@@ -86,7 +86,6 @@ from aiowapy.protocol.presence import (
 from aiowapy.protocol.receipts import (
     MAX_RETRY_COUNT,
     RECEIPT_DELIVERY,
-    RECEIPT_READ,
     RECEIPT_RETRY,
     build_receipt,
     build_retry_receipt,
@@ -1080,7 +1079,9 @@ class Client:
         while len(self._outbox) > OUTBOX_LIMIT:
             self._outbox.popitem(last=False)
 
-    async def mark_read(self, event: MessageEvent, *, receipt_type: str = RECEIPT_READ) -> None:
+    async def mark_read(
+        self, event: MessageEvent, *, receipt_type: ReceiptTypeLike = ReceiptType.READ
+    ) -> None:
         """Tell the sender their message was read (or just delivered)."""
         if event.raw is None:
             raise ClientError("the event carries no node to answer")
