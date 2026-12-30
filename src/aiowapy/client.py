@@ -9,6 +9,7 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from types import EllipsisType
 from typing import Any
 
 from aiowapy.creds import DeviceCredentials, generate_credentials
@@ -818,13 +819,15 @@ class Client:
         chat_jid: str,
         limit: int = 100,
         *,
-        before_timestamp: int | None = None,
+        before_timestamp: int | None | EllipsisType = ...,
         before_message_id: str | None = None,
     ) -> list[StoredMessage]:
         """Messages of one chat from the session file, newest first.
 
-        Pass both `before_timestamp` and `before_message_id` from the last item of a
-        page to continue without skipping tied-timestamp messages.
+        Pass the last message's `timestamp` and `message_id` as `before_timestamp`
+        and `before_message_id` to continue, even when the timestamp is `None`.
+        Undated messages come last in descending ID order. A timestamp alone
+        selects strictly earlier dated messages.
         """
         rows = await self._require_store().get_messages(
             chat_jid,
