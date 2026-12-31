@@ -10,6 +10,8 @@ All notable changes to this project. The format follows
 
 - `mentions=` on the text, caption, edit, `answer()` and `reply()` APIs, and `mentions` on
   `MessageEvent` and `EditEvent` for incoming messages (#213).
+- `ReceiptType` and `ReceiptTypeLike`: completion hints for the receipt type of
+  `mark_read()`. Type checkers now reject a plain `str` variable there (#192).
 - `py.typed` marker, so type checkers use the annotations of the installed package (#163).
 - `Client.delete_chat_history()` deletes the stored messages and reactions of one chat from
   the session file. Nothing is deleted on WhatsApp (#199).

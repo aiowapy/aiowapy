@@ -1,7 +1,14 @@
 from __future__ import annotations
 
 from aiowapy.client import Client, ClientError, ClientInfo
-from aiowapy.enums import MediaType, MediaTypeLike, MimeType, MimeTypeLike
+from aiowapy.enums import (
+    MediaType,
+    MediaTypeLike,
+    MimeType,
+    MimeTypeLike,
+    ReceiptType,
+    ReceiptTypeLike,
+)
 from aiowapy.errors import StoreError, StoreNotOpenError, WapyError
 from aiowapy.events import (
     ChatStateEvent,
@@ -44,6 +51,8 @@ __all__ = [
     "PresenceEvent",
     "ReactionEvent",
     "ReceiptEvent",
+    "ReceiptType",
+    "ReceiptTypeLike",
     "RevokeEvent",
     "Router",
     "SessionError",

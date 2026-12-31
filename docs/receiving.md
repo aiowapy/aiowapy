@@ -146,8 +146,10 @@ what makes your bot look online. Turn it off with `auto_receipts=False` and send
 own:
 
 ```python
+from aiowapy import ReceiptType
+
 await client.mark_read(event)                # receipt type="read"
-await client.mark_read(event, receipt_type="delivery")
+await client.mark_read(event, receipt_type=ReceiptType.DELIVERY)
 ```
 
 An event the client dispatched knows its client, so a handler can call the shortcut
@@ -155,8 +157,11 @@ instead. It sends the same receipt:
 
 ```python
 await event.mark_read()
-await event.mark_read(receipt_type="delivery")
+await event.mark_read(receipt_type=ReceiptType.DELIVERY)
 ```
+
+`receipt_type` takes a `ReceiptType` member or the string `"delivery"` or `"read"`; anything
+else raises `ReceiptError`.
 
 Like `event.reply()`, it raises `RuntimeError` on an event you built yourself without a
 client. To change the chat's read marker rather than send a receipt, use

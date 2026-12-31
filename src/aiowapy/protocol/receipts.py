@@ -12,15 +12,17 @@ one-time prekey, because the sender's session with us is clearly broken.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Final
 
 from aiowapy.creds import SIGNAL_KEY_PREFIX, DeviceCredentials
+from aiowapy.enums import ReceiptTypeLike
 from aiowapy.errors import WapyError
 from aiowapy.protocol.prekeys import prekey_node, signed_prekey_node
 from aiowapy.protocol.stream import child, children
 from aiowapy.protocol.wabinary import Node
 
-RECEIPT_DELIVERY = "delivery"
-RECEIPT_READ = "read"
+RECEIPT_DELIVERY: Final = "delivery"
+RECEIPT_READ: Final = "read"
 RECEIPT_RETRY = "retry"
 MAX_RETRY_COUNT = 5
 
@@ -43,11 +45,11 @@ def base_receipt_attrs(node: Node) -> dict[str, str]:
     return attrs
 
 
-def build_receipt(node: Node, *, receipt_type: str = RECEIPT_DELIVERY) -> Node:
+def build_receipt(node: Node, *, receipt_type: ReceiptTypeLike = RECEIPT_DELIVERY) -> Node:
     if receipt_type not in (RECEIPT_DELIVERY, RECEIPT_READ):
         raise ReceiptError(f"unsupported receipt type: {receipt_type!r}")
     attrs = base_receipt_attrs(node)
-    attrs["type"] = receipt_type
+    attrs["type"] = str(receipt_type)
     return Node(tag="receipt", attrs=attrs)
 
 
