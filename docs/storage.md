@@ -65,14 +65,21 @@ await client.save_contact(jid, "Mom", phone="49123456789")
 
 ## Message history
 
+Messages appear newest first. Ties are broken by descending message ID. Messages
+without a timestamp come last, also in descending ID order.
+
+To read the entire history, pass both fields from the last message of each page
+until the next page is empty. Keep passing `before_timestamp` even when its value
+is `None`. Together with the ID, it resumes within the undated messages.
+
 ```python
 history = await client.get_chat_history(chat_jid, limit=50)
-for message in history:                   # newest first
-    print(message.timestamp, message.sender_jid, message.text, message.outgoing)
+while history:
+    for message in history:
+        print(message.timestamp, message.sender_jid, message.text, message.outgoing)
 
-if history:
     last = history[-1]
-    older = await client.get_chat_history(
+    history = await client.get_chat_history(
         chat_jid,
         limit=50,
         before_timestamp=last.timestamp,
@@ -81,6 +88,11 @@ if history:
 
 one = await client.get_message(chat_jid, message_id)
 ```
+
+The same cursor works with `SessionStore.get_messages()`. Passing only
+`before_timestamp` with an integer returns messages strictly before that time,
+excluding ties and undated messages. Passing only `before_message_id` raises
+`ValueError`.
 
 A stored message holds only the **attachment metadata** (`url`, `direct_path`, `media_key`,
 hashes and size) in `*.session` — never the decrypted file bytes. Calling

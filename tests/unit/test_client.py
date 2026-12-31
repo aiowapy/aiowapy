@@ -657,6 +657,42 @@ async def test_history_paging_with_tied_timestamps(tmp_path: Path) -> None:
         await client.close()
 
 
+@pytest.mark.parametrize(
+    ("dated", "expected"),
+    [
+        ([], ["Z", "C", "B", "A", "0"]),
+        ([("M", 10), ("N", 10), ("D", 0)], ["N", "M", "D", "Z", "C", "B", "A", "0"]),
+    ],
+    ids=["undated", "mixed"],
+)
+async def test_history_paging_through_undated_messages(
+    tmp_path: Path, dated: list[tuple[str, int]], expected: list[str]
+) -> None:
+    client, _server, _credentials = await connected_client(tmp_path)
+    try:
+        for message_id, timestamp in dated:
+            await client.save_message(PEER, message_id, timestamp=timestamp)
+        for message_id in ("B", "Z", "0", "A", "C"):
+            await client.save_message(PEER, message_id)
+
+        seen: list[str] = []
+        page = await client.get_chat_history(PEER, limit=2)
+        while page:
+            assert len(page) <= 2
+            seen.extend(message.message_id for message in page)
+            assert len(seen) <= len(expected)
+            last = page[-1]
+            page = await client.get_chat_history(
+                PEER, limit=2, before_timestamp=last.timestamp, before_message_id=last.message_id
+            )
+        assert seen == expected
+
+        with pytest.raises(ValueError, match="before_timestamp"):
+            await client.get_chat_history(PEER, before_message_id="C")
+    finally:
+        await client.close()
+
+
 async def test_incoming_text_reaches_the_router(tmp_path: Path) -> None:
     client, server, credentials = await connected_client(tmp_path)
     received: asyncio.Queue[MessageEvent] = asyncio.Queue()

@@ -103,6 +103,20 @@ async def test_messages_support_paging_and_limit(store: SessionStore) -> None:
     assert [row["message_id"] for row in page] == ["M2", "M1"]
 
 
+async def test_paging_from_a_dated_message_to_an_undated_one(store: SessionStore) -> None:
+    await store.save_message(CHAT, "A", timestamp=10)
+    await store.save_message(CHAT, "Z")
+    await store.save_message(GROUP, "X")
+
+    first = await store.get_messages(CHAT, limit=1)
+    assert [row["message_id"] for row in first] == ["A"]
+    assert await store.get_messages(CHAT, before_timestamp=10) == []
+
+    older = await store.get_messages(CHAT, limit=1, before_timestamp=10, before_message_id="A")
+    assert [row["message_id"] for row in older] == ["Z"]
+    assert await store.get_messages(CHAT, before_timestamp=None, before_message_id="Z") == []
+
+
 async def test_message_and_chat_limits_reject_negative_values(store: SessionStore) -> None:
     await store.save_message(CHAT, "M1", timestamp=10, text="hi")
 

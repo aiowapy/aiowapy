@@ -9,6 +9,7 @@ import os
 import sqlite3
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from pathlib import Path
+from types import EllipsisType
 from typing import Any
 
 import aiosqlite
@@ -503,23 +504,31 @@ class SessionStore:
         chat_jid: str,
         *,
         limit: int = 100,
-        before_timestamp: int | None = None,
+        before_timestamp: int | None | EllipsisType = ...,
         before_message_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Newest first; `before_timestamp` and optional `before_message_id` walk older rows."""
+        """Return messages newest first, with undated rows last.
+
+        Pass the last row's timestamp and ID together to continue. An explicit
+        `None` timestamp with an ID continues among undated rows by descending ID.
+        A timestamp alone selects strictly earlier dated rows.
+        """
         if limit < 0:
             raise ValueError("limit must not be negative")
-        if before_message_id is not None and before_timestamp is None:
-            raise ValueError("before_message_id requires before_timestamp")
         query = "SELECT * FROM messages WHERE chat_jid = ?"
         params: list[object] = [chat_jid]
-        if before_timestamp is not None:
-            if before_message_id is not None:
-                query += " AND (timestamp < ? OR (timestamp = ? AND message_id < ?))"
-                params.extend((before_timestamp, before_timestamp, before_message_id))
+        if before_message_id is not None:
+            if before_timestamp is ...:
+                raise ValueError("before_message_id requires before_timestamp")
+            if before_timestamp is None:
+                query += " AND timestamp IS NULL AND message_id < ?"
+                params.append(before_message_id)
             else:
-                query += " AND timestamp < ?"
-                params.append(before_timestamp)
+                query += " AND (timestamp IS NULL OR (timestamp, message_id) < (?, ?))"
+                params.extend((before_timestamp, before_message_id))
+        elif before_timestamp is not ... and before_timestamp is not None:
+            query += " AND timestamp < ?"
+            params.append(before_timestamp)
         query += " ORDER BY timestamp DESC, message_id DESC LIMIT ?"
         params.append(limit)
         async with self._tx(write=False) as conn:
