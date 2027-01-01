@@ -94,9 +94,17 @@ on demand:
 
 ```python
 @client.router.message(F.media("image"))
-async def on_image(event: MessageEvent) -> None:
-    data = await client.download_media(event.media)
+async def on_photo(event: MessageEvent) -> None:
+    data = await event.download()  # bytes
+
+@client.router.message(F.media("document"))
+async def on_document(event: MessageEvent) -> None:
+    path = await event.download(f"downloads/{event.message_id}.bin")  # Path
 ```
+
+With a destination the file is written there and its `Path` is returned. An existing file is
+never overwritten (`FileExistsError`) and the parent directory must already exist. Choose the
+name yourself: the attachment's `file_name`, and the message id, come from the other side.
 
 `download_media` fetches the encrypted blob, verifies its MAC, decrypts it and checks
 `file_sha256` against the metadata. A mismatch is an error, not silent corruption.
