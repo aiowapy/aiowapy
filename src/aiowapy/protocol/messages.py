@@ -211,17 +211,21 @@ def _text_field(field: int, value: str | None) -> bytes:
     return bytes_field(field, value.encode("utf-8")) if value else b""
 
 
-def encode_media(info: MediaInfo, *, mentions: Iterable[str] = ()) -> bytes:
+def encode_media(
+    info: MediaInfo,
+    *,
+    quote: QuoteRef | None = None,
+    mentions: Iterable[str] = (),
+) -> bytes:
     """Wrap a media description into the matching `Message` field."""
     field = MESSAGE_FIELDS.get(info.media_type)
     if field is None:
         raise MessageError(f"unsupported media type: {info.media_type!r}")
     normalized_mentions = normalize_mentions(mentions)
     body = _encode_media_body(info)
-    if normalized_mentions:
-        body += bytes_field(
-            FIELD_QUOTED_CONTEXT, _encode_context_info(mentions=normalized_mentions)
-        )
+    if quote is not None or normalized_mentions:
+        context = _encode_context_info(quote=quote, mentions=normalized_mentions)
+        body += bytes_field(FIELD_QUOTED_CONTEXT, context)
     return bytes_field(field, body)
 
 

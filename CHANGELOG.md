@@ -8,6 +8,8 @@ All notable changes to this project. The format follows
 
 ### Added
 
+- `quote=` on `send_media()`, `send_image()`, `send_video()`, `send_audio()` and
+  `send_document()` sends an attachment as a reply to a message (#108).
 - `mentions=` on the text, caption, edit, `answer()` and `reply()` APIs, and `mentions` on
   `MessageEvent` and `EditEvent` for incoming messages (#213).
 - `ReceiptType` and `ReceiptTypeLike`: completion hints for the receipt type of

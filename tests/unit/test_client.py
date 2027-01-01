@@ -7,6 +7,7 @@ import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -17,6 +18,8 @@ from aiowapy.crypto.session import encrypt as signal_encrypt
 from aiowapy.crypto.session import initiator_session, prekey_message
 from aiowapy.crypto.xeddsa import sign
 from aiowapy.events import ConnectedEvent, DisconnectedEvent, MessageEvent, ReceiptEvent
+from aiowapy.pb import bytes_field, first_bytes, parse_fields
+from aiowapy.protocol.media import MediaInfo
 from aiowapy.protocol.messages import encode_text
 from aiowapy.protocol.prekeys import pack_key_pair
 from aiowapy.protocol.stream import child
@@ -2078,5 +2081,87 @@ async def test_group_mentions_outgoing_incoming_and_retry(tmp_path: Path) -> Non
         event = await asyncio.wait_for(received.get(), timeout=5)
         assert event.text == "ping @me"
         assert event.mentions == ("491111111111@s.whatsapp.net", lid)
+    finally:
+        await client.close()
+
+
+class _StubMedia:
+    async def upload(self, data: bytes, media_type: str, **details: Any) -> MediaInfo:
+        return MediaInfo(
+            media_type=media_type,
+            url="https://media.example/x",
+            direct_path="/x",
+            media_key=b"k" * 32,
+            file_sha256=b"s" * 32,
+            file_enc_sha256=b"e" * 32,
+            file_length=len(data),
+            mime_type=details["mime_type"],
+            caption=details["caption"],
+            file_name=details["file_name"],
+        )
+
+
+def _context_info(payload: bytes) -> dict[int, bytes]:
+    """The `ContextInfo` of a media `Message`; empty when it has none."""
+    (values,) = parse_fields(payload).values()
+    body = values[0]
+    assert isinstance(body, bytes)
+    context = parse_fields(body).get(17)
+    if context is None:
+        return {}
+    assert isinstance(context[0], bytes)
+    return {number: first_bytes(parse_fields(context[0]), number) for number in range(1, 5)}
+
+
+_MEDIA_SENDS: list[tuple[str, dict[str, Any]]] = [
+    ("send_media", {"media_type": "image"}),
+    ("send_image", {}),
+    ("send_video", {}),
+    ("send_audio", {}),
+    ("send_audio", {"voice_note": True}),
+    ("send_document", {"file_name": "a.pdf"}),
+]
+
+
+@pytest.mark.parametrize(("method", "options"), _MEDIA_SENDS)
+@pytest.mark.parametrize(("chat", "sender"), [(PEER, PEER), (GROUP, "493333333333@s.whatsapp.net")])
+async def test_media_send_quotes_the_stored_message(
+    method: str,
+    options: dict[str, Any],
+    chat: str,
+    sender: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _server, _credentials = await connected_client(tmp_path)
+    sent: list[bytes] = []
+
+    async def capture(jid: str, payload: bytes, **_kwargs: Any) -> None:
+        sent.append(payload)
+
+    monkeypatch.setattr(client, "_require_media", _StubMedia)
+    monkeypatch.setattr(client, "_deliver", capture)
+    try:
+        await client.save_message(chat, "Q1", "original", sender_jid=sender)
+        send = getattr(client, method)
+
+        await send(chat, b"data", quote="Q1", **options)
+        await send(chat, b"data", quote="NEVER-SEEN", **options)
+        await send(chat, b"data", **options)
+
+        assert _context_info(sent[0]) == {
+            1: b"Q1",
+            2: sender.encode(),
+            3: bytes_field(1, b"original"),
+            4: chat.encode(),
+        }
+        # A message we never stored is still quoted by id, without its body.
+        assert _context_info(sent[1]) == {
+            1: b"NEVER-SEEN",
+            2: chat.encode(),
+            3: b"",
+            4: chat.encode(),
+        }
+        assert _context_info(sent[2]) == {}
     finally:
         await client.close()
