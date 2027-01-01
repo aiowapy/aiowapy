@@ -8,6 +8,8 @@ All notable changes to this project. The format follows
 
 ### Added
 
+- `MessageEvent.download()` returns the attachment of an incoming message, or writes it to a
+  file you name without overwriting an existing one (#118).
 - `mentions=` on the text, caption, edit, `answer()` and `reply()` APIs, and `mentions` on
   `MessageEvent` and `EditEvent` for incoming messages (#213).
 - `ReceiptType` and `ReceiptTypeLike`: completion hints for the receipt type of

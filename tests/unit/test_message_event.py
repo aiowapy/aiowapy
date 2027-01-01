@@ -13,6 +13,7 @@ import aiowapy.events.message
 from aiowapy import Client, ClientError, MessageEvent
 from aiowapy.messaging.messenger import SendResult
 from aiowapy.messaging.receiving import ReceivedMessage
+from aiowapy.protocol.media import MediaInfo
 from aiowapy.protocol.messages import ParsedMessage
 from aiowapy.protocol.receipts import RECEIPT_DELIVERY, RECEIPT_READ
 from aiowapy.protocol.wabinary import Node
@@ -73,6 +74,12 @@ class RecordingClient:
         if self.fail_with is not None:
             raise self.fail_with
         return SendResult(message_id="out-react-1", sent=(chat_jid,), failed=(), acked=False)
+
+    async def download_media(self, media: MediaInfo) -> bytes:
+        self.calls.append(("download_media", {"media": media}))
+        if self.fail_with is not None:
+            raise self.fail_with
+        return b"attachment"
 
     async def mark_read(self, event: MessageEvent, *, receipt_type: str = RECEIPT_READ) -> None:
         self.calls.append(("mark_read", {"event": event, "receipt_type": receipt_type}))
@@ -412,3 +419,83 @@ async def test_answer_and_reply_forward_mentions() -> None:
             },
         ),
     ]
+
+
+def media_event(client: RecordingClient | None) -> MessageEvent:
+    media = MediaInfo(
+        media_type="document",
+        mime_type="text/x-shellscript",
+        url="https://media.example/x",
+        direct_path="/x",
+        media_key=b"k" * 32,
+        file_sha256=b"s" * 32,
+        file_enc_sha256=b"e" * 32,
+        file_length=10,
+        file_name="../../evil.sh",
+    )
+    return MessageEvent(USER_JID, USER_JID, "m1", media=media, _client=client)
+
+
+async def test_download_returns_the_bytes() -> None:
+    client = RecordingClient()
+    event = media_event(client)
+
+    assert await event.download() == b"attachment"
+    assert client.calls == [("download_media", {"media": event.media})]
+
+
+@pytest.mark.parametrize("as_str", [True, False])
+async def test_download_writes_the_named_file(tmp_path: Path, as_str: bool) -> None:
+    target = tmp_path / "photo.jpg"
+
+    result = await media_event(RecordingClient()).download(str(target) if as_str else target)
+
+    assert result == target
+    assert target.read_bytes() == b"attachment"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+async def test_download_never_overwrites(tmp_path: Path) -> None:
+    client = RecordingClient()
+    target = tmp_path / "kept.bin"
+    target.write_bytes(b"mine")
+
+    with pytest.raises(FileExistsError):
+        await media_event(client).download(target)
+
+    assert target.read_bytes() == b"mine"
+    assert client.calls == []
+
+
+async def test_download_keeps_a_file_created_while_downloading(tmp_path: Path) -> None:
+    target = tmp_path / "raced.bin"
+
+    class RacingClient(RecordingClient):
+        async def download_media(self, media: MediaInfo) -> bytes:
+            target.write_bytes(b"theirs")
+            return b"attachment"
+
+    with pytest.raises(FileExistsError):
+        await media_event(RacingClient()).download(target)
+
+    assert target.read_bytes() == b"theirs"
+
+
+async def test_download_failure_leaves_no_file(tmp_path: Path) -> None:
+    client = RecordingClient(fail_with=ClientError("disconnected"))
+
+    with pytest.raises(ClientError, match="disconnected"):
+        await media_event(client).download(tmp_path / "never.bin")
+
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_download_rejects_invalid_events_without_calling_the_client() -> None:
+    client = RecordingClient()
+
+    with pytest.raises(ValueError, match="no attachment"):
+        await MessageEvent(USER_JID, USER_JID, "m1", "hi", _client=client).download()
+    with pytest.raises(RuntimeError, match="not bound to a client"):
+        await media_event(None).download()
+
+    assert client.calls == []
