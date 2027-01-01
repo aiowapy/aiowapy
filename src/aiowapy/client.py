@@ -648,10 +648,15 @@ class Client:
         width: int | None = None,
         height: int | None = None,
         mentions: Iterable[str] = (),
+        quote: str | None = None,
         wait_for_message: bool = True,
     ) -> SendResult:
-        """Encrypt, upload and send an attachment (image, video, audio or document)."""
+        """Encrypt, upload and send an attachment (image, video, audio or document).
+
+        `quote` is the id of a message to reply to.
+        """
         normalized_mentions = normalize_mentions(mentions)
+        quote_ref = await self._quote_ref(jid, quote) if quote is not None else None
         info = await self._require_media().upload(
             data,
             media_type,
@@ -664,7 +669,7 @@ class Client:
         )
         return await self._deliver(
             jid,
-            encode_media(info, mentions=normalized_mentions),
+            encode_media(info, quote=quote_ref, mentions=normalized_mentions),
             message_type=media_type,
             wait_for_message=wait_for_message,
         )
@@ -677,6 +682,7 @@ class Client:
         caption: str | None = None,
         mime_type: MimeTypeLike | None = None,
         mentions: Iterable[str] = (),
+        quote: str | None = None,
         wait_for_message: bool = True,
     ) -> SendResult:
         return await self.send_media(
@@ -686,6 +692,7 @@ class Client:
             caption=caption,
             mime_type=mime_type,
             mentions=mentions,
+            quote=quote,
             wait_for_message=wait_for_message,
         )
 
@@ -698,6 +705,7 @@ class Client:
         seconds: int | None = None,
         mime_type: MimeTypeLike | None = None,
         mentions: Iterable[str] = (),
+        quote: str | None = None,
         wait_for_message: bool = True,
     ) -> SendResult:
         return await self.send_media(
@@ -708,6 +716,7 @@ class Client:
             seconds=seconds,
             mime_type=mime_type,
             mentions=mentions,
+            quote=quote,
             wait_for_message=wait_for_message,
         )
 
@@ -719,6 +728,7 @@ class Client:
         voice_note: bool = False,
         seconds: int | None = None,
         mime_type: MimeTypeLike | None = None,
+        quote: str | None = None,
         wait_for_message: bool = True,
     ) -> SendResult:
         media_type = MEDIA_PTT if voice_note else MEDIA_AUDIO
@@ -728,6 +738,7 @@ class Client:
             media_type,
             seconds=seconds,
             mime_type=mime_type,
+            quote=quote,
             wait_for_message=wait_for_message,
         )
 
@@ -740,6 +751,7 @@ class Client:
         mime_type: MimeTypeLike = "application/octet-stream",
         caption: str | None = None,
         mentions: Iterable[str] = (),
+        quote: str | None = None,
         wait_for_message: bool = True,
     ) -> SendResult:
         return await self.send_media(
@@ -750,6 +762,7 @@ class Client:
             mime_type=mime_type,
             caption=caption,
             mentions=mentions,
+            quote=quote,
             wait_for_message=wait_for_message,
         )
 

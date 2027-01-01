@@ -53,6 +53,13 @@ The quoted message is looked up in the session file, so its text, sender and id 
 attached as `ContextInfo`. A reply to a message the bot never saw still works, just
 without the quoted body.
 
+Attachments take the same `quote=`, on `send_media()` and on `send_image()`,
+`send_video()`, `send_audio()` (voice notes too) and `send_document()`:
+
+```python
+await client.send_image(chat, picture_bytes, caption="here it is", quote=message_id)
+```
+
 ## Mentions
 
 ```python
