@@ -8,6 +8,8 @@ All notable changes to this project. The format follows
 
 ### Added
 
+- `aiowapy.fsm`: `FSMStorage`, `MemoryStorage`, `FSMManager` and `FSMContext` keep a
+  conversation's state and data for each sender (#85).
 - `mentions=` on the text, caption, edit, `answer()` and `reply()` APIs, and `mentions` on
   `MessageEvent` and `EditEvent` for incoming messages (#213).
 - `ReceiptType` and `ReceiptTypeLike`: completion hints for the receipt type of
