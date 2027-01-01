@@ -1,0 +1,3 @@
+# Enums
+
+::: aiowapy.enums
