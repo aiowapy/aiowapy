@@ -61,9 +61,16 @@ nav:
   - API reference:
       - Client: api/client.md
       - Router and filters: api/router.md
+      - Command filters: api/filters.md
+      - FSM: api/fsm.md
       - Events: api/events.md
       - Models: api/models.md
       - Store: api/store.md
+      - Session: api/session.md
+      - Pairing: api/pairing.md
+      - QR codes: api/qr.md
+      - Enums: api/enums.md
+      - Errors: api/errors.md
 
 markdown_extensions:
   - admonition
